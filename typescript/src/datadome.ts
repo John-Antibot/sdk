@@ -4,7 +4,7 @@ import { Transport, type CallOptions, type ClientOptions } from './http.ts'
 export const GEO_ORIGIN = 'https://geo.captcha-delivery.com'
 
 /** The Chrome major version sessions use by default. */
-export const LATEST_CHROME_MAJOR = 156
+export const LATEST_CHROME_MAJOR = 159
 
 /** Chrome's reduced macOS user agent for a major version. */
 export const chromeUserAgent = (major: number): string =>

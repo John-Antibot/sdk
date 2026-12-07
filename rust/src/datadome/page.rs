@@ -20,10 +20,10 @@ pub const VERDICT_SOLVABLE: &str = "fe";
 pub const VERDICT_HARD_BLOCK: &str = "bv";
 
 /// The Chrome major version default identities use.
-pub const LATEST_CHROME_MAJOR: u32 = 156;
+pub const LATEST_CHROME_MAJOR: u32 = 159;
 
 /// Chrome [`LATEST_CHROME_MAJOR`] on macOS: a session's user agent unless you set one.
-pub const LATEST_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
+pub const LATEST_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
 /// Chrome's reduced macOS user agent for a major version.
 pub fn chrome_user_agent(major: u32) -> String {

@@ -140,9 +140,6 @@ func TestChrome156IsChrome155WithItsOwnIdentity(t *testing.T) {
 	if b156.SecChUA != `"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"` {
 		t.Errorf("sec-ch-ua %s", b156.SecChUA)
 	}
-	if DefaultBrowser.UserAgent != b156.UserAgent {
-		t.Errorf("DefaultBrowser is %s, not Chrome 156", DefaultBrowser.UserAgent)
-	}
 	site := "https://seatgeek.com/some/page"
 	swap := func(h Headers) Headers {
 		out := Headers{}
@@ -166,6 +163,57 @@ func TestChrome156IsChrome155WithItsOwnIdentity(t *testing.T) {
 	} {
 		if want := swap(append(Headers(nil), pair[0]...)); !reflect.DeepEqual(pair[1], want) {
 			t.Errorf("%s:\n got %q\nwant %q", name, pair[1], want)
+		}
+	}
+}
+
+// The default browser is the newest Chrome the service runs (datadome.LatestChromeMajor, 159), and Chrome 157, 158 and 159 send the
+// headers of 156 with their own user agent and client hints: the header lists were measured identical from 155 to 159 (reCAPTCHA's 58 to
+// 69 requests per major, DataDome's challenge frame), and so were TLS and HTTP/2 (tls.peet.ws, real 158.0.8127.108 and 160.0.8195.7).
+// Their sec-ch-ua is the string Chrome sends: the grease brand and the order are reseeded off the major.
+func TestDefaultBrowserIsChrome159AndNewerChromesSend156sHeaders(t *testing.T) {
+	if datadome.LatestChromeMajor != 159 {
+		t.Fatalf("LatestChromeMajor = %d, want 159", datadome.LatestChromeMajor)
+	}
+	if want := chrome(159); DefaultBrowser.UserAgent != want.UserAgent || DefaultBrowser.SecChUA != want.SecChUA {
+		t.Errorf("DefaultBrowser is %s / %s, not Chrome 159", DefaultBrowser.UserAgent, DefaultBrowser.SecChUA)
+	}
+	for major, secChUA := range map[int]string{
+		157: `"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"`,
+		158: `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"`,
+		159: `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`,
+	} {
+		if got := chrome(major).SecChUA; got != secChUA {
+			t.Errorf("Chrome %d sec-ch-ua = %s, the real one is %s", major, got, secChUA)
+		}
+	}
+	b156 := chrome(156)
+	site := "https://seatgeek.com/some/page"
+	for _, major := range []int{157, 158, 159} {
+		b := chrome(major)
+		swap := func(h Headers) Headers {
+			out := Headers{}
+			for _, kv := range h {
+				switch kv[0] {
+				case "user-agent":
+					kv[1] = b.UserAgent
+				case "sec-ch-ua":
+					kv[1] = b.SecChUA
+				}
+				out = append(out, kv)
+			}
+			return out
+		}
+		for name, pair := range map[string][2]Headers{
+			"navigate":         {b156.Navigate(""), b.Navigate("")},
+			"navigate-referer": {b156.Navigate(site), b.Navigate(site)},
+			"reload":           {b156.Reload(), b.Reload()},
+			"challenge-script": {b156.ChallengeScript(), b.ChallengeScript()},
+			"site-script":      {b156.Script(site), b.Script(site)},
+		} {
+			if want := swap(append(Headers(nil), pair[0]...)); !reflect.DeepEqual(pair[1], want) {
+				t.Errorf("Chrome %d %s:\n got %q\nwant %q", major, name, pair[1], want)
+			}
 		}
 	}
 }

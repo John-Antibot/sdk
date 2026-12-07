@@ -7,8 +7,10 @@ import (
 	"strings"
 )
 
-// LatestChromeMajor is the Chrome major version default identities use.
-const LatestChromeMajor = 156
+// LatestChromeMajor is the Chrome major version default identities use: the newest the John Antibot device pool runs.
+// 156 is no longer the default: on flagged exits DataDome walls a Chrome 156 claim every time and accepts our answers rarely, where
+// 157, 158 and 159 draw no wall at all (measured 2026-12-07 through the production gateway, 12 sessions each).
+const LatestChromeMajor = 159
 
 // LatestUserAgent is Chrome LatestChromeMajor on macOS.
 var LatestUserAgent = ChromeUserAgent(LatestChromeMajor)

@@ -57,7 +57,7 @@ def chrome_user_agent(major: int) -> str:
 
 
 # The Chrome major version a new session speaks.
-LATEST_CHROME_MAJOR = 156
+LATEST_CHROME_MAJOR = 159
 LATEST_USER_AGENT = chrome_user_agent(LATEST_CHROME_MAJOR)
 
 _CHROME_MAJOR = re.compile(r"Chrome/(\d+)\.")

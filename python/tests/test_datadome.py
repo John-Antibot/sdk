@@ -249,7 +249,7 @@ def test_sec_ch_ua_matches_chrome():
     assert dd.sec_ch_ua(dd.chrome_user_agent(151)) == '"Not=A?Brand";v="99", "Google Chrome";v="151", "Chromium";v="151"'
     assert dd.sec_ch_ua(dd.chrome_user_agent(154)) == '"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"'
     assert dd.sec_ch_ua("Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15") == ""
-    assert dd.chrome_major(dd.LATEST_USER_AGENT) == dd.LATEST_CHROME_MAJOR == 156
+    assert dd.chrome_major(dd.LATEST_USER_AGENT) == dd.LATEST_CHROME_MAJOR == 159
     assert dd.sec_ch_ua_platform(dd.LATEST_USER_AGENT) == '"macOS"' and dd.sec_ch_ua_platform("Windows NT 10.0") == '"Windows"'
     assert dd.sec_ch_ua_platform("Safari") == ""
 
