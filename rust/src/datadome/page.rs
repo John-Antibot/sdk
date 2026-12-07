@@ -446,7 +446,9 @@ mod tests {
         assert!(is_deprecated_chrome(&chrome_user_agent(150)));
         assert!(!is_deprecated_chrome(&chrome_user_agent(157)));
         assert!(!is_deprecated_chrome(LATEST_USER_AGENT));
-        assert!(!is_deprecated_chrome("Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15"));
+        assert!(!is_deprecated_chrome(
+            "Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15"
+        ));
         assert!(!is_deprecated_chrome(""));
     }
 
