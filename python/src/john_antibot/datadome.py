@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
@@ -20,6 +21,7 @@ __all__ = [
     "GEO_ORIGIN",
     "LATEST_CHROME_MAJOR",
     "LATEST_USER_AGENT",
+    "OLDEST_CHROME_MAJOR",
     "AsyncDataDome",
     "AsyncSession",
     "DDObject",
@@ -35,6 +37,7 @@ __all__ = [
     "challenge_script_url",
     "chrome_major",
     "chrome_user_agent",
+    "is_deprecated_chrome",
     "is_hardblock_page",
     "js_offset_minutes",
     "parse_dd",
@@ -57,8 +60,13 @@ def chrome_user_agent(major: int) -> str:
 
 
 # The Chrome major version a new session speaks.
-LATEST_CHROME_MAJOR = 156
+LATEST_CHROME_MAJOR = 159
 LATEST_USER_AGENT = chrome_user_agent(LATEST_CHROME_MAJOR)
+
+# The oldest Chrome the service recommends. Chrome 156 and older are deprecated: on flagged exits DataDome walls them on every
+# session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them and will
+# refuse them later.
+OLDEST_CHROME_MAJOR = 157
 
 _CHROME_MAJOR = re.compile(r"Chrome/(\d+)\.")
 
@@ -67,6 +75,12 @@ def chrome_major(user_agent: str) -> int:
     """The Chrome major version in user_agent, or 0 if it is not Chrome."""
     m = _CHROME_MAJOR.search(user_agent)
     return int(m.group(1)) if m else 0
+
+
+def is_deprecated_chrome(user_agent: str) -> bool:
+    """Whether user_agent is a Chrome older than OLDEST_CHROME_MAJOR (a user agent that is not Chrome is not)."""
+    major = chrome_major(user_agent)
+    return major != 0 and major < OLDEST_CHROME_MAJOR
 
 
 def sec_ch_ua(user_agent: str) -> str:
@@ -326,6 +340,13 @@ class _SessionState:
         self.session_key = self.session  # an alias of session
         self.device = device  # pins a device profile by name
         self.user_agent = user_agent or LATEST_USER_AGENT  # send it on every request of the session
+        if is_deprecated_chrome(self.user_agent):
+            warnings.warn(
+                f"Chrome {chrome_major(self.user_agent)} is deprecated: DataDome walls it on flagged exits. "
+                f"Use Chrome {OLDEST_CHROME_MAJOR} to {LATEST_CHROME_MAJOR} (LATEST_USER_AGENT).",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         self.referer = referer  # the default page URL of the calls
         self.timezone = timezone  # IANA name
         self.timezone_offset = timezone_offset  # see js_offset_minutes

@@ -5,9 +5,9 @@ Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudfl
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.9.1/john-antibot-sdk-0.9.1.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.9.1#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.9.1` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.10.0/john-antibot-sdk-0.10.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.10.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.10.0` | [rust](rust) |
 
 # Go
 
@@ -49,6 +49,8 @@ slider, err := session.GenerateSlider(ctx, &datadome.SliderInput{HTML: html, Cap
 | `slider.CheckURL` | GET it. |
 
 Use one `Session` per proxy and cookie jar, and send `session.UserAgent` on every request.
+
+A session runs as Chrome `datadome.LatestChromeMajor` (159) on macOS unless you set `UserAgent`. Chrome 157, 158 and 159 are supported. **Chrome 156 and older are deprecated** (`datadome.OldestChromeMajor` is 157, `datadome.DeprecatedChrome(userAgent)` tells): on exits DataDome has flagged it walls a 156 claim on every session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them, and will refuse them later.
 
 ### Billing and errors
 

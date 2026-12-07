@@ -4,7 +4,7 @@ import { Transport, type CallOptions, type ClientOptions } from './http.ts'
 export const GEO_ORIGIN = 'https://geo.captcha-delivery.com'
 
 /** The Chrome major version sessions use by default. */
-export const LATEST_CHROME_MAJOR = 156
+export const LATEST_CHROME_MAJOR = 159
 
 /** Chrome's reduced macOS user agent for a major version. */
 export const chromeUserAgent = (major: number): string =>
@@ -12,6 +12,19 @@ export const chromeUserAgent = (major: number): string =>
 
 /** Chrome `LATEST_CHROME_MAJOR` on macOS: the user agent of a new session. */
 export const LATEST_USER_AGENT = chromeUserAgent(LATEST_CHROME_MAJOR)
+
+/**
+ * The oldest Chrome the service recommends. Chrome 156 and older are deprecated: on flagged exits DataDome walls them on every
+ * session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them and will
+ * refuse them later.
+ */
+export const OLDEST_CHROME_MAJOR = 157
+
+/** Whether a user agent is a Chrome older than `OLDEST_CHROME_MAJOR` (a user agent that is not Chrome is not). */
+export function isDeprecatedChrome(userAgent: string): boolean {
+  const major = chromeMajor(userAgent)
+  return major !== 0 && major < OLDEST_CHROME_MAJOR
+}
 
 /** The Chrome major version in a user agent, or 0. */
 export function chromeMajor(userAgent: string): number {

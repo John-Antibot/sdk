@@ -12,8 +12,8 @@ export interface KasadaPayloadInput extends CallOptions {
   /** The URL of the block or /fp page. The site must be approved for your key. */
   pageUrl: string
   /**
-   * Chrome 156, 157 or 158 on macOS. Optional: left out, the service picks one of them and the result's `userAgent` says which; use it for
-   * every request of the session.
+   * Chrome 157, 158 or 159 on macOS (156 is deprecated: still served). Optional: left out, the service runs as Chrome 159 and the result's
+   * `userAgent` says so; use it for every request of the session.
    */
   userAgent?: string
   /** The address the resulting /tl request will be posted from. */
