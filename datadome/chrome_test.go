@@ -16,6 +16,14 @@ func TestSecCHUAMatchesChrome(t *testing.T) {
 	if SecCHUA("Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15") != "" {
 		t.Error("non-Chrome UA must not get Chrome client hints")
 	}
+	for ua, want := range map[string]bool{
+		ChromeUserAgent(155): true, ChromeUserAgent(156): true, ChromeUserAgent(OldestChromeMajor): false,
+		ChromeUserAgent(158): false, LatestUserAgent: false, "Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15": false, "": false,
+	} {
+		if got := DeprecatedChrome(ua); got != want {
+			t.Errorf("DeprecatedChrome(%q) = %v, want %v", ua, got, want)
+		}
+	}
 	if ChromeMajor(LatestUserAgent) != LatestChromeMajor || SecCHUAPlatform(LatestUserAgent) != `"macOS"` {
 		t.Error("LatestUserAgent must be macOS Chrome LatestChromeMajor")
 	}

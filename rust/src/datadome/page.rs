@@ -22,6 +22,11 @@ pub const VERDICT_HARD_BLOCK: &str = "bv";
 /// The Chrome major version default identities use.
 pub const LATEST_CHROME_MAJOR: u32 = 159;
 
+/// The oldest Chrome major the service recommends. Chrome 156 and older are deprecated: on flagged exits DataDome walls them on
+/// every session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them
+/// and will refuse them later.
+pub const OLDEST_CHROME_MAJOR: u32 = 157;
+
 /// Chrome [`LATEST_CHROME_MAJOR`] on macOS: a session's user agent unless you set one.
 pub const LATEST_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
@@ -39,6 +44,11 @@ pub fn chrome_major(user_agent: &str) -> Option<u32> {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         (digits > 0 && rest[digits..].starts_with('.')).then(|| rest[..digits].parse().unwrap_or(0))
     })
+}
+
+/// Whether `user_agent` is a Chrome older than [`OLDEST_CHROME_MAJOR`] (a user agent that is not Chrome is not).
+pub fn is_deprecated_chrome(user_agent: &str) -> bool {
+    chrome_major(user_agent).is_some_and(|major| major != 0 && major < OLDEST_CHROME_MAJOR)
 }
 
 /// The `sec-ch-ua` header Chrome sends for `user_agent`; `None` when it is not Chrome.
@@ -428,6 +438,17 @@ mod tests {
     const INTERSTITIAL_HTML: &str = r#"<html><head><meta name="dd-page-size" content="10510">
 <script>var ddm = { cid: 'CID~x', hash: 'HASH', userEnv: 'UE', seed: 'SEED', env: 'ENV', s: 43624, b: 1265040, e: 'E1' };</script>
 <script src="https://ct.captcha-delivery.com/interstitial.1.0.js"></script></head></html>"#;
+
+    #[test]
+    fn chrome_older_than_the_oldest_recommended_is_deprecated() {
+        assert_eq!(OLDEST_CHROME_MAJOR, 157);
+        assert!(is_deprecated_chrome(&chrome_user_agent(156)));
+        assert!(is_deprecated_chrome(&chrome_user_agent(150)));
+        assert!(!is_deprecated_chrome(&chrome_user_agent(157)));
+        assert!(!is_deprecated_chrome(LATEST_USER_AGENT));
+        assert!(!is_deprecated_chrome("Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15"));
+        assert!(!is_deprecated_chrome(""));
+    }
 
     #[test]
     fn parsers() {

@@ -71,7 +71,7 @@ Use one `Session` per proxy and cookie jar, and send `session.user_agent()` on e
 | `InterstitialInput` | `html`, `device_link`, `referer`, `fetched_at`, `script` |
 | `SliderInput` | `html`, `captcha_url`, `parent_url`, `fetched_at`, `script` |
 
-Helpers: `challenge_link(body, page_url, cookie)` (the challenge a 403 points to), `challenge_script_url(html)` (the script to load, `None` when inline), `parse_dd`, `build_interstitial_url`, `build_captcha_url`, `validate_geo(body)` (the geo reply: `cleared()`, `cookie`, `hard_block`), `inter.form_body_for(page_url)`, `script_hash`, `LATEST_USER_AGENT`, `chrome_user_agent`, `sec_ch_ua`, `sec_ch_ua_platform`, `GEO_ORIGIN`.
+Helpers: `challenge_link(body, page_url, cookie)` (the challenge a 403 points to), `challenge_script_url(html)` (the script to load, `None` when inline), `parse_dd`, `build_interstitial_url`, `build_captcha_url`, `validate_geo(body)` (the geo reply: `cleared()`, `cookie`, `hard_block`), `inter.form_body_for(page_url)`, `script_hash`, `LATEST_USER_AGENT`, `OLDEST_CHROME_MAJOR`, `is_deprecated_chrome` (Chrome 156 and older are deprecated), `chrome_user_agent`, `sec_ch_ua`, `sec_ch_ua_platform`, `GEO_ORIGIN`.
 
 The price is charged when the request is sent and returned if it fails.
 

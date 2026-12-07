@@ -7,6 +7,8 @@ import {
   DEFAULT_ENDPOINT,
   GEO_ORIGIN,
   LATEST_CHROME_MAJOR,
+  OLDEST_CHROME_MAJOR,
+  isDeprecatedChrome,
   LATEST_USER_AGENT,
   buildCaptchaUrl,
   buildInterstitialUrl,
@@ -316,6 +318,10 @@ test('sec-ch-ua matches Chrome', () => {
   for (const [major, header] of Object.entries(want)) assert.equal(secChUa(chromeUserAgent(Number(major))), header)
   assert.equal(secChUa('Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15'), '')
   assert.equal(chromeMajor(LATEST_USER_AGENT), LATEST_CHROME_MAJOR)
+  assert.equal(OLDEST_CHROME_MAJOR, 157)
+  assert.ok(isDeprecatedChrome(chromeUserAgent(156)) && isDeprecatedChrome(chromeUserAgent(150)))
+  assert.ok(!isDeprecatedChrome(chromeUserAgent(157)) && !isDeprecatedChrome(LATEST_USER_AGENT))
+  assert.ok(!isDeprecatedChrome('Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15') && !isDeprecatedChrome(''))
   assert.equal(secChUaPlatform(LATEST_USER_AGENT), '"macOS"')
   assert.equal(secChUaPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), '"Windows"')
 })

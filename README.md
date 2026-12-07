@@ -50,6 +50,8 @@ slider, err := session.GenerateSlider(ctx, &datadome.SliderInput{HTML: html, Cap
 
 Use one `Session` per proxy and cookie jar, and send `session.UserAgent` on every request.
 
+A session runs as Chrome `datadome.LatestChromeMajor` (159) on macOS unless you set `UserAgent`. Chrome 157, 158 and 159 are supported. **Chrome 156 and older are deprecated** (`datadome.OldestChromeMajor` is 157, `datadome.DeprecatedChrome(userAgent)` tells): on exits DataDome has flagged it walls a 156 claim on every session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them, and will refuse them later.
+
 ### Billing and errors
 
 The price is charged when the request is sent and returned if it fails. A non-200 reply is a `*datadome.APIError` with `StatusCode` and `Message`.
