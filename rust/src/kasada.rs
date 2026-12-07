@@ -61,8 +61,8 @@ pub struct PayloadInput {
     pub ips_link: Option<String>,
     /// The URL of the block or `/fp` page. The site must be approved for your key.
     pub page_url: String,
-    /// Chrome 156, 157 or 158 on macOS. Optional: left empty, the service picks one of them and the result's `user_agent` says
-    /// which; use it for every request of the session.
+    /// Chrome 157, 158 or 159 on macOS (156 is deprecated: still served). Optional: left empty, the service runs as Chrome 159 and
+    /// the result's `user_agent` says so; use it for every request of the session.
     pub user_agent: String,
     /// The address the resulting `/tl` request will be posted from.
     pub ip: String,

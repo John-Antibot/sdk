@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-07
 
 ### Changed
 
@@ -17,6 +17,8 @@
   whether a user agent is older. The Python SDK raises a `DeprecationWarning` when a session is built on one. The service still
   answers these user agents while it holds a device for them and will refuse them later; set `UserAgent` to Chrome 157 or newer,
   or leave it out.
+
+- **Kasada's `userAgent`** documents Chrome 157, 158 or 159 (156 deprecated), and a request that leaves it out runs as Chrome 159 (the service decides; it was one of 156 to 158 picked by session).
 
 ### Upgrading
 
