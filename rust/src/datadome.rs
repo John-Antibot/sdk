@@ -34,14 +34,17 @@ use sha2::{Digest, Sha256};
 use crate::http::{Builder, Core, put};
 use crate::{Error, Result};
 
+mod exit;
 mod page;
+pub use exit::{EXIT_LOOKUP_TIMEOUT, Exit, GetReply, lookup_exit, public_address, usable_zone};
+use exit::{ExitCache, ExitState};
 pub use page::*;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Sends generator calls. Cheap to clone; safe to share across tasks.
 #[derive(Debug, Clone)]
-pub struct Client(Arc<Core>);
+pub struct Client(Arc<Core>, Arc<ExitCache>);
 
 impl Client {
     /// A client for the hosted API with your API key.
@@ -76,6 +79,8 @@ impl Client {
             referer: some(options.referer),
             timezone: some(options.timezone),
             timezone_offset: options.timezone_offset,
+            ip: some(options.ip),
+            exit: ExitState::default(),
         }
     }
 }
@@ -83,11 +88,10 @@ impl Client {
 impl Builder<Client> {
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
-        Ok(Client(Arc::new(self.core(
-            "datadome",
-            "/v1/datadome",
-            DEFAULT_TIMEOUT,
-        )?)))
+        Ok(Client(
+            Arc::new(self.core("datadome", "/v1/datadome", DEFAULT_TIMEOUT)?),
+            Arc::default(),
+        ))
     }
 }
 
@@ -102,10 +106,16 @@ pub struct SessionOptions {
     pub user_agent: Option<String>,
     /// The default page URL of calls.
     pub referer: Option<String>,
-    /// The IANA zone of the session, for example `America/New_York`.
+    /// The IANA zone of the session, for example `America/New_York`. The session has to report the zone of its exit: without one the
+    /// service draws a US zone, which an exit anywhere else contradicts, and the interstitial answers `t=bv`. A `timezone` wins over
+    /// everything else: nothing is looked up when it is set.
     pub timezone: Option<String>,
     /// JavaScript's `getTimezoneOffset()` for that zone, in minutes (`240` for EDT).
     pub timezone_offset: Option<i32>,
+    /// The address the session's requests leave from, as the site sees it (your proxy's public address), when you know it. It is sent
+    /// with every call. Without a `timezone`, [`Session::resolve_exit`] finds the zone of that address, and when it cannot the
+    /// service places the address itself. Change it with [`Session::set_ip`] when the exit changes.
+    pub ip: Option<String>,
 }
 
 /// One browser identity. It learns its session token from each reply; send [`Session::user_agent`] on every request.
@@ -118,6 +128,8 @@ pub struct Session {
     referer: Option<String>,
     timezone: Option<String>,
     timezone_offset: Option<i32>,
+    ip: Option<String>,
+    exit: ExitState,
 }
 
 /// A tags event: [`Event::Ch`] first, then [`Event::Le`], on one session.
@@ -383,6 +395,107 @@ impl Session {
         }
     }
 
+    /// Changes the address the session's requests leave from. The zone found for the old address is not reported for the new one:
+    /// call [`Session::resolve_exit`] (or set a `timezone`) to have it placed.
+    pub fn set_ip(&mut self, ip: Option<String>) {
+        self.ip = ip.filter(|s| !s.is_empty());
+    }
+
+    /// The session's requests now leave from another exit (a rotated proxy, a new connection): what it knew about the old one is
+    /// dropped, so nothing of it is sent, and the next [`Session::resolve_exit`] asks again. A session whose address you change with
+    /// [`Session::set_ip`] needs no call: the zone it found is for the address it found it for.
+    pub fn exit_changed(&mut self) {
+        self.exit = ExitState::default();
+    }
+
+    /// Finds out where this session leaves from, once per exit, and has the session report it: the zone goes out as `timezone` and
+    /// the address as `ip` with every later call.
+    ///
+    /// `get(url, timeout)` makes one GET through the session's exit, without cookies, and returns the status and body (see
+    /// [`lookup_exit`]); `key` names that exit (a proxy URL, a connection id; `None` when you manage it with
+    /// [`Session::exit_changed`]). Nothing is asked when a `timezone` is set (your zone wins), when the exit is already resolved for
+    /// this key and address, and for an `ip` with no place. An exit that cannot be placed leaves the session without a zone, never
+    /// with the zone of an earlier exit.
+    pub async fn resolve_exit<F, Fut, E>(&mut self, mut get: F, key: Option<&str>)
+    where
+        F: FnMut(String, Duration) -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<GetReply, E>>,
+    {
+        self.resolve_exit_within(&mut get, key, EXIT_LOOKUP_TIMEOUT)
+            .await;
+    }
+
+    async fn resolve_exit_within<F, Fut, E>(
+        &mut self,
+        get: &mut F,
+        key: Option<&str>,
+        timeout: Duration,
+    ) where
+        F: FnMut(String, Duration) -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<GetReply, E>>,
+    {
+        if self.timezone.is_some() {
+            return;
+        }
+        let address = self.ip.as_deref().and_then(public_address);
+        let key = key.map(str::to_string);
+        if self.exit.done && self.exit.key == key && (self.ip.is_none() || self.exit.ip == address)
+        {
+            return;
+        }
+        self.exit = ExitState::default();
+        if self.ip.is_some() {
+            let Some(known) = address.clone() else {
+                self.exit = ExitState {
+                    done: true,
+                    key,
+                    ..Default::default()
+                };
+                return;
+            };
+            if let Some(zone) = self.client.1.get(&known) {
+                self.exit = ExitState {
+                    done: true,
+                    key,
+                    ip: Some(known),
+                    zone,
+                };
+                return;
+            }
+        }
+        let found = exit::lookup_exit_within(get, address.as_deref(), timeout).await;
+        if let Some(ip) = &found.ip {
+            self.client.1.put(ip, found.zone.clone());
+        }
+        self.exit = ExitState {
+            done: true,
+            key,
+            ip: found.ip,
+            zone: found.zone,
+        };
+    }
+
+    /// The zone and address this session reports now: the caller's zone, else the one found for the address it is at now (a changed
+    /// address never gets the zone of the old one), else none.
+    fn exit_report(&self) -> (Option<String>, Option<String>) {
+        let address = self.ip.as_deref().and_then(public_address);
+        let ip = if self.ip.is_some() {
+            address.clone()
+        } else {
+            self.exit.ip.clone()
+        };
+        if let Some(zone) = &self.timezone {
+            return (Some(zone.clone()), ip);
+        }
+        if self.exit.done
+            && self.exit.zone.is_some()
+            && (self.ip.is_none() || self.exit.ip == address)
+        {
+            return (self.exit.zone.clone(), ip);
+        }
+        (None, ip)
+    }
+
     fn identity(&self) -> Map<String, Value> {
         let mut m = Map::new();
         if let Some(token) = &self.token {
@@ -391,7 +504,9 @@ impl Session {
         }
         put(&mut m, "device", self.device.as_deref());
         put(&mut m, "userAgent", Some(&self.user_agent));
-        put(&mut m, "timezone", self.timezone.as_deref());
+        let (zone, ip) = self.exit_report();
+        put(&mut m, "timezone", zone.as_deref());
+        put(&mut m, "ip", ip.as_deref());
         if let Some(offset) = self.timezone_offset {
             m.insert("timezoneOffset".into(), offset.into());
         }

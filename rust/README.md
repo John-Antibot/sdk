@@ -64,9 +64,11 @@ let slider = session
 
 Use one `Session` per proxy and cookie jar, and send `session.user_agent()` on every request.
 
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `session.resolve_exit(get, key).await` once per exit: `get(url, timeout)` makes one cookie-free GET through your own exit (your proxy) and returns `Result<GetReply, _>` (status and body), and the SDK asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead, cached per address), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, `set_ip`, call `exit_changed()` or pass another `key`; the next `resolve_exit` looks it up. Leave `resolve_exit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookup_exit(get, ip)` is the lookup alone. A zone is checked for its shape only (the crate ships no tz database).
+
 | Field | |
 |---|---|
-| `SessionOptions` | `session`, `device`, `user_agent`, `referer`, `timezone`, `timezone_offset` |
+| `SessionOptions` | `session`, `device`, `user_agent`, `referer`, `timezone`, `timezone_offset`, `ip` |
 | `TagsInput` | `event`, `cookie`, `site_key`, `version`, `script`, `referer`, `loaded_font_families`, `tags_script_url` |
 | `InterstitialInput` | `html`, `device_link`, `referer`, `fetched_at`, `script` |
 | `SliderInput` | `html`, `captcha_url`, `parent_url`, `fetched_at`, `script` |

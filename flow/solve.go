@@ -17,6 +17,11 @@ type SolveOptions struct {
 	// Browser builds every header set; zero means DefaultBrowser.
 	// The session's UserAgent overrides its UserAgent.
 	Browser Browser
+	// NoExitZone turns the exit-zone lookup off: by default the flow asks free geolocation services, through the transport (so
+	// through your exit), which zone the exit is in, once per exit, and the session reports it (see datadome.Session.ResolveExit).
+	// Set it when you name the zone yourself with Session.Timezone (then nothing is looked up anyway) or do not want the extra
+	// requests: the session then reports Session.IP's zone as the service places it, or the service's default US zone.
+	NoExitZone bool
 }
 
 func (o *SolveOptions) browser(s *datadome.Session) Browser {
@@ -93,6 +98,7 @@ func SolveInterstitial(ctx context.Context, t Transport, s *datadome.Session, pa
 
 func solveInterstitialAt(ctx context.Context, t Transport, s *datadome.Session, pageURL, geoURL string, opts *SolveOptions) (*Result, error) {
 	b := opts.browser(s)
+	resolveExit(ctx, t, s, b, opts)
 	fetchedAt := time.Now()
 	page, err := t.Do(ctx, &Request{Method: "GET", URL: geoURL, Headers: b.ChallengePage(pageURL)})
 	if err != nil {
@@ -145,6 +151,7 @@ func SolveSlider(ctx context.Context, t Transport, s *datadome.Session, pageURL 
 
 func solveSliderAt(ctx context.Context, t Transport, s *datadome.Session, pageURL, captchaURL string, opts *SolveOptions) (*Result, error) {
 	b := opts.browser(s)
+	resolveExit(ctx, t, s, b, opts)
 	fetchedAt := time.Now()
 	page, err := t.Do(ctx, &Request{Method: "GET", URL: captchaURL, Headers: b.ChallengePage(pageURL)})
 	if err != nil {
@@ -190,6 +197,7 @@ func SendTags(ctx context.Context, t Transport, s *datadome.Session, jsURL strin
 		return 0, fmt.Errorf("flow: TagsInput is nil")
 	}
 	b := opts.browser(s)
+	resolveExit(ctx, t, s, b, opts)
 	gen, err := s.GenerateTags(ctx, in)
 	if err != nil {
 		return 0, err

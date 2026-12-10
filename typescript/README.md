@@ -43,9 +43,11 @@ const slider = await session.generateSlider({ html, captchaUrl, script })
 
 Use one session per proxy and cookie jar, and send `session.userAgent` on every request. `challengeScriptUrl(html)` is the script to load right after the page and pass as `script` (`""`: the page inlines it).
 
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `await session.resolveExit(get, key)` once per exit: `get(url, signal)` makes one cookie-free GET through your own exit (your proxy) and returns `{ status, body }`, and the SDK asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead, cached per address), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, change `session.ip`, call `session.exitChanged()` or pass another `key`; the next `resolveExit` looks it up. Leave `resolveExit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookupExit(get, ip?)` is the lookup alone.
+
 | Input | Fields |
 |---|---|
-| `datadome.session(…)` | `referer`, `session`, `device`, `userAgent`, `timezone`, `timezoneOffset`; all optional |
+| `datadome.session(…)` | `referer`, `session`, `device`, `userAgent`, `timezone`, `timezoneOffset`, `ip`; all optional |
 | `generateTags` | `event` (`'ch'` or `'le'`), `cookie`, `siteKey`, `loadedFontFamilies?`, `tagsScriptUrl?` (when not `https://datadome.<site>/tags.js`), `version?`, `script?`, `referer?` |
 | `generateInterstitial` | `html`, `deviceLink`, `script?`, `referer?`, `fetchedAt?` |
 | `generateSlider` | `html`, `captchaUrl`, `script?`, `parentUrl?`, `fetchedAt?` |
@@ -213,7 +215,8 @@ node examples/challenge.ts https://www.example.com/ http://user:pass@host:port
 
 ```ts
 new DataDome({ apiKey?, orgKey?, endpoint?, timeoutMs?, fetch?, defaults? })
-  .session(options?) → Session { session, device, userAgent, referer, timezone, timezoneOffset }
+  .session(options?) → Session { session, device, userAgent, referer, timezone, timezoneOffset, ip }
+    .resolveExit(get, key?) / .exitChanged()
     .generateTags(input) → { payload, session, userAgent, generatedAt }
     .generateInterstitial(input) → { formBody, payload, session, userAgent }
     .generateSlider(input) → { checkUrl, payload, session, userAgent }

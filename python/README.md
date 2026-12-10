@@ -39,10 +39,12 @@ slider = session.generate_slider(html=html, captcha_url=link, script=script)
 
 | Call | Takes |
 |---|---|
-| `datadome.session` | `referer`, `session` (to resume one), `device`, `user_agent` (default `LATEST_USER_AGENT`), `timezone`, `timezone_offset`. All optional. |
+| `datadome.session` | `referer`, `session` (to resume one), `device`, `user_agent` (default `LATEST_USER_AGENT`), `timezone`, `timezone_offset`, `ip`. All optional. |
 | `generate_tags` | `event` (`"ch"` or `"le"`), `cookie` (the `datadome` cookie), `site_key` (the page's DataDome key); optional `loaded_font_families` (required by the API for most sites), `tags_script_url` (the site's tags.js when it is not `https://datadome.<site>/tags.js`), `version`, `script` (the tags.js source), `referer` (default: the session's). |
 | `generate_interstitial` | `html`, `device_link`; `script` when the page loads one; optional `referer`, `fetched_at` (a `datetime`). |
 | `generate_slider` | `html`, `captcha_url`; `script` when the page loads one; optional `parent_url`, `fetched_at`. |
+
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `session.resolve_exit(get, key)` once per exit: `get(url, timeout)` makes one cookie-free GET through your own exit (your proxy) and returns `(status, body)`, and the SDK asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call; with `AsyncSession` the method is `await`ed and `get` is async. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; pass `ip=` to ask about that address instead, cached per address), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, change `session.ip`, call `session.exit_changed()` or pass another `key`; the next `resolve_exit` looks it up. Leave `resolve_exit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookup_exit(get, ip="")` and `alookup_exit` are the lookup alone.
 
 | Result | Use |
 |---|---|

@@ -12,12 +12,24 @@ from typing import Any, Dict, Optional, Sequence, Tuple, Union
 from urllib.parse import parse_qs, quote_plus, urlsplit
 from zoneinfo import ZoneInfo
 
+from ._exit import (
+    EXIT_LOOKUP_TIMEOUT,
+    AsyncGetter,
+    Exit,
+    ExitCache,
+    ExitState,
+    Getter,
+    alookup_exit,
+    lookup_exit,
+    public_address,
+)
 from ._http import Call, Op, _Async, _Sync
 from ._jobs import number, text
 from .errors import JohnAntibotError
 
 __all__ = [
     "DATADOME_COOKIE",
+    "EXIT_LOOKUP_TIMEOUT",
     "GEO_ORIGIN",
     "LATEST_CHROME_MAJOR",
     "LATEST_USER_AGENT",
@@ -26,6 +38,7 @@ __all__ = [
     "AsyncSession",
     "DDObject",
     "DataDome",
+    "Exit",
     "GeoAnswer",
     "InterstitialResult",
     "Session",
@@ -40,6 +53,8 @@ __all__ = [
     "is_deprecated_chrome",
     "is_hardblock_page",
     "js_offset_minutes",
+    "lookup_exit",
+    "alookup_exit",
     "parse_dd",
     "sec_ch_ua",
     "sec_ch_ua_platform",
@@ -332,10 +347,19 @@ def _unix_ms(at: datetime) -> int:
     return ((at if at.tzinfo else at.astimezone()) - _EPOCH) // timedelta(milliseconds=1)
 
 
+# The addresses this process has placed (see _exit.py): shared by every session.
+_EXITS = ExitCache()
+
+
+def _same_key(a: Any, b: Any) -> bool:
+    return a is b or (isinstance(a, (str, int, tuple)) and isinstance(b, type(a)) and a == b)
+
+
 class _SessionState:
     def __init__(
-        self, *, session: str, session_key: str, device: str, user_agent: str, referer: str, timezone: str, timezone_offset: int
-    ) -> None:
+        self, *, session: str, session_key: str, device: str, user_agent: str, referer: str, timezone: str, timezone_offset: int,
+        ip: str = "",
+    ) -> None:  # fmt: skip
         self.session = session or session_key  # the API's session token: set it only to resume one
         self.session_key = self.session  # an alias of session
         self.device = device  # pins a device profile by name
@@ -348,8 +372,61 @@ class _SessionState:
                 stacklevel=3,
             )
         self.referer = referer  # the default page URL of the calls
-        self.timezone = timezone  # IANA name
-        self.timezone_offset = timezone_offset  # see js_offset_minutes
+        # The session has to report the zone of its exit: without one the service draws a US zone, which an exit anywhere else
+        # contradicts, and the interstitial answers t=bv. timezone (IANA name) wins over everything else: nothing is looked up
+        # when it is set. timezone_offset (see js_offset_minutes) replaces the offset the service derives from the name.
+        self.timezone = timezone
+        self.timezone_offset = timezone_offset
+        # The address the session's requests leave from, as the site sees it (your proxy's public address), when you know it. It is
+        # sent with every call. Without a timezone, resolve_exit finds the zone of that address, and when it cannot the service
+        # places the address itself. Change it when the exit changes.
+        self.ip = ip
+        self._exit = ExitState()
+
+    def exit_changed(self) -> None:
+        """The session's requests now leave from another exit (a rotated proxy, a new connection): what it knew about the old one is
+        dropped, so nothing of it is sent, and the next resolve_exit asks again. A session whose ip you change needs no call: the zone
+        it found is for the address it found it for."""
+        self._exit = ExitState()
+
+    def _exit_address(self) -> str:
+        return public_address(self.ip) or "" if self.ip else ""
+
+    def _exit_wanted(self, key: Any) -> Optional[str]:
+        """None when there is nothing to look up (a timezone was set, the exit is resolved for this key and address, the ip has no
+        place); else the address to ask about ("" = the exit's own)."""
+        if self.timezone:
+            return None
+        ip = self.ip.strip() if self.ip else ""
+        if self._exit.done and _same_key(self._exit.key, key) and (not ip or self._exit.ip == self._exit_address()):
+            return None
+        self._exit = ExitState()
+        if ip:
+            address = public_address(ip)
+            if address is None:
+                self._exit = ExitState(done=True, key=key)
+                return None
+            hit = _EXITS.get(address)
+            if hit is not None:
+                self._exit = ExitState(done=True, key=key, ip=address, zone=hit)
+                return None
+            return address
+        return ""
+
+    def _exit_found(self, key: Any, found: Exit) -> None:
+        if found.ip:
+            _EXITS.put(found.ip, found.zone)
+        self._exit = ExitState(done=True, key=key, ip=found.ip, zone=found.zone)
+
+    def _exit_report(self) -> Tuple[str, str]:
+        """The zone and address this session reports now. The zone is the caller's, else the one found for the address the session is
+        at now (a changed ip never gets the zone of the old one), else none."""
+        ip = self._exit_address() if self.ip else self._exit.ip
+        if self.timezone:
+            return self.timezone, ip
+        if self._exit.done and self._exit.zone and (not self.ip or self._exit.ip == self._exit_address()):
+            return self._exit.zone, ip
+        return "", ip
 
     def _learn(self, session: str, user_agent: str) -> None:
         if session:
@@ -366,8 +443,11 @@ class _SessionState:
             m["device"] = self.device
         if self.user_agent:
             m["userAgent"] = self.user_agent
-        if self.timezone:
-            m["timezone"] = self.timezone
+        zone, ip = self._exit_report()
+        if zone:
+            m["timezone"] = zone
+        if ip:
+            m["ip"] = ip
         if self.timezone_offset:
             m["timezoneOffset"] = self.timezone_offset
         return m
@@ -474,12 +554,30 @@ class Session(_SessionState):
         return self._client._run(self._slider(html, captcha_url, script, parent_url, fetched_at))
 
 
+    def resolve_exit(self, get: Getter, key: Any = None) -> None:
+        """Finds out where this session leaves from, once per exit, and has the session report it: the zone goes out as timezone and
+        the address as ip with every later call. get(url, timeout) makes one GET through the session's exit, without cookies, and
+        returns (status, body); key names that exit (any hashable value, such as the transport or the proxy URL; None when you manage
+        it with exit_changed). Nothing is asked when timezone is set (your zone wins), when the exit is already resolved for this key
+        and address, and for an address with no place. An exit that cannot be placed leaves the session without a zone, never with the
+        zone of an earlier exit."""
+        ask = self._exit_wanted(key)
+        if ask is not None:
+            self._exit_found(key, lookup_exit(get, ask))
+
+
 class AsyncSession(_SessionState):
     """Session for asyncio: the methods of Session, awaited."""
 
     def __init__(self, client: AsyncDataDome, **identity: Any) -> None:
         super().__init__(**identity)
         self._client = client
+
+    async def resolve_exit(self, get: AsyncGetter, key: Any = None) -> None:
+        """Session.resolve_exit for asyncio: get is awaited and each request is cut at EXIT_LOOKUP_TIMEOUT."""
+        ask = self._exit_wanted(key)
+        if ask is not None:
+            self._exit_found(key, await alookup_exit(get, ask))
 
     async def generate_tags(
         self, *, event: str, cookie: str, site_key: str, version: str = "", script: str = "", referer: str = "",
@@ -506,11 +604,11 @@ class DataDome(_Sync):
 
     def session(
         self, *, referer: str = "", session: str = "", session_key: str = "", device: str = "", user_agent: str = "",
-        timezone: str = "", timezone_offset: int = 0,
+        timezone: str = "", timezone_offset: int = 0, ip: str = "",
     ) -> Session:  # fmt: skip
         return Session(
             self, session=session, session_key=session_key, device=device, user_agent=user_agent, referer=referer,
-            timezone=timezone, timezone_offset=timezone_offset,
+            timezone=timezone, timezone_offset=timezone_offset, ip=ip,
         )  # fmt: skip
 
 
@@ -522,9 +620,9 @@ class AsyncDataDome(_Async):
 
     def session(
         self, *, referer: str = "", session: str = "", session_key: str = "", device: str = "", user_agent: str = "",
-        timezone: str = "", timezone_offset: int = 0,
+        timezone: str = "", timezone_offset: int = 0, ip: str = "",
     ) -> AsyncSession:  # fmt: skip
         return AsyncSession(
             self, session=session, session_key=session_key, device=device, user_agent=user_agent, referer=referer,
-            timezone=timezone, timezone_offset=timezone_offset,
+            timezone=timezone, timezone_offset=timezone_offset, ip=ip,
         )  # fmt: skip
