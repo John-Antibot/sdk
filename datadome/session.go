@@ -24,7 +24,9 @@ type Session struct {
 	UserAgent string
 	// Referer is the default page URL for calls.
 	Referer string
-	// Timezone (IANA) and TimezoneOffset (see JSOffsetMinutes) are optional overrides.
+	// Timezone (IANA) and TimezoneOffset (see JSOffsetMinutes) are optional overrides. Set Timezone to the zone of the proxy's
+	// location: without it the session reports a US zone, which an exit anywhere else contradicts, and the interstitial
+	// answers t=bv. The service derives the offset from the name; send TimezoneOffset only to replace it.
 	Timezone       string
 	TimezoneOffset int
 }
