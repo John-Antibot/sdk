@@ -417,6 +417,13 @@ impl Session {
     /// [`Session::exit_changed`]). Nothing is asked when a `timezone` is set (your zone wins), when the exit is already resolved for
     /// this key and address, and for an `ip` with no place. An exit that cannot be placed leaves the session without a zone, never
     /// with the zone of an earlier exit.
+    ///
+    /// The zone of an address is looked up once for the whole process, whatever the session, client or transport: kept per address
+    /// for 24 hours ("no service could place it": 5 minutes), at most 4096 addresses (a few hundred KB), and concurrent sessions of
+    /// one address share one request. With an `ip` set the memory is read before any request; without it the address is unknown
+    /// until the exit says it, so that request cannot be skipped, but its answer is kept for the address it names. A lookup whose
+    /// future is dropped (a timeout, a cancelled task) is kept nowhere, not in the memory and not in the session: the next call
+    /// asks again. [`Session::exit_changed`] does not touch this memory.
     pub async fn resolve_exit<F, Fut, E>(&mut self, mut get: F, key: Option<&str>)
     where
         F: FnMut(String, Duration) -> Fut,
