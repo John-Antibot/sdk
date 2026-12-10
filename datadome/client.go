@@ -53,7 +53,7 @@ type Client struct {
 	timeout  time.Duration
 	http     HTTPDoer
 	defaults Session
-	exits    *exitCache // the addresses this client has placed (see exit.go); shared by its sessions and by WithContext copies
+	exits    *exitZoneCache // the memory of placed addresses (see exitcache.go): the process-wide one, shared by every client
 }
 
 // New builds a Client.
@@ -72,7 +72,7 @@ func New(config Config) (*Client, error) {
 	}
 	return &Client{
 		ctx: context.Background(), endpoint: endpoint, apiKey: config.APIKey, orgKey: config.OrgKey,
-		timeout: timeout, http: httpClient, defaults: config.Defaults, exits: &exitCache{},
+		timeout: timeout, http: httpClient, defaults: config.Defaults, exits: sharedExitZones,
 	}, nil
 }
 

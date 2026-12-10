@@ -1,7 +1,20 @@
 // The exit-zone lookup: resolved through the caller's own request function, once per exit, followed on rotation, optional.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DataDome, EXIT_LOOKUP_TIMEOUT_MS, lookupExit, publicAddress, usableZone, type ExitGetter, type GetReply } from '../src/index.ts'
+import {
+  DataDome,
+  EXIT_LOOKUP_TIMEOUT_MS,
+  ExitCache,
+  Session,
+  lookupExit,
+  publicAddress,
+  usableZone,
+  type ExitGetter,
+  type GetReply,
+  type SessionOptions,
+} from '../src/index.ts'
+import { sharedExitCache } from '../src/exit.ts'
+import { Transport } from '../src/http.ts'
 import { closeAll, serve } from './server.ts'
 
 after(closeAll)
@@ -38,9 +51,11 @@ async function tagsWire(session: ReturnType<DataDome['session']>, srv: Awaited<R
   return srv.seen[srv.seen.length - 1].body as Record<string, unknown>
 }
 
-const service = async () => {
+// The memory of placed addresses is one per process; each test gets a cache of its own (the same one for the sessions of one test).
+const service = async (exits = new ExitCache()) => {
   const srv = await serve(() => ({ body: { payload: 'jspl=x', session: 's1', userAgent: 'UA' } }))
-  return { srv, client: new DataDome({ endpoint: srv.url + '/', apiKey: 'key' }) }
+  const http = new Transport('datadome', { endpoint: srv.url + '/', apiKey: 'key' }, 60_000)
+  return { srv, exits, client: { session: (options: SessionOptions = {}) => new Session(http, options, {}, exits) } }
 }
 
 test('one request gives the address and the zone', async () => {
@@ -193,5 +208,138 @@ test('addresses and zones', () => {
   }
   assert.equal(publicAddress('172.32.0.1'), '172.32.0.1')
   assert.ok(usableZone('Europe/London') && usableZone('America/Argentina/Buenos_Aires') && usableZone('UTC'))
-  assert.ok(!usableZone('') && !usableZone('Local') && !usableZone('Mars/Olympus') && !usableZone('+01:00') && !usableZone('../etc/passwd'))
+  assert.ok(!usableZone('') && !usableZone('Local') && !usableZone('Mars/Olympus') && !usableZone('+01:00') && !usableZone('../etc/passwd') && !usableZone('Europe/' + 'L'.repeat(100)))
+})
+
+// ---- the memory of placed addresses is one per process
+
+test('clients and transports share one memory and the address is the key', async () => {
+  const srv = await serve(() => ({ body: { payload: 'jspl=x', session: 's1', userAgent: 'UA' } }))
+  const net = new Net({ 'https://ipwho.is/93.184.216.34': who('93.184.216.34', 'America/New_York') })
+  const zones: unknown[] = []
+  for (const [i, ip] of ['93.184.216.34', ' ::ffff:93.184.216.34 ', '93.184.216.34'].entries()) {
+    const client = new DataDome({ endpoint: srv.url + '/', apiKey: 'key' }) // a new client each time, another transport key each time
+    const session = client.session({ ip })
+    await session.resolveExit(net.get, `proxy-${i}`)
+    zones.push((await tagsWire(session, srv)).timezone)
+  }
+  assert.deepEqual(zones, ['America/New_York', 'America/New_York', 'America/New_York'])
+  assert.deepEqual(net.asked, ['https://ipwho.is/93.184.216.34']) // one request for one address
+  assert.equal(sharedExitCache.get('93.184.216.34'), 'America/New_York') // in the one memory of the process
+})
+
+test('the address found by asking the exit is kept for later sessions', async () => {
+  const { srv, client } = await service()
+  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  await client.session().resolveExit(net.get, 't1')
+  await client.session().resolveExit(net.get, 't2')
+  assert.deepEqual(net.asked, [OWN_WHO, OWN_WHO]) // the address is unknown until the exit says it: one request per session
+  const c = client.session({ ip: '81.2.69.142' })
+  await c.resolveExit(net.get, 't3')
+  assert.equal(net.asked.length, 2) // a session that knows the address asks nothing
+  const w = await tagsWire(c, srv)
+  assert.deepEqual([w.timezone, w.ip], ['Europe/London', '81.2.69.142'])
+})
+
+test('a discovery without a zone keeps the zone found before', async () => {
+  const { srv, client } = await service()
+  await client.session({ ip: '81.2.69.142' }).resolveExit(new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') }).get)
+  const blind = new Net({ [OWN_WHO]: who('81.2.69.142', 'Mars/Olympus') })
+  const s = client.session()
+  await s.resolveExit(blind.get)
+  const w = await tagsWire(s, srv)
+  assert.deepEqual([w.timezone, w.ip], ['Europe/London', '81.2.69.142'])
+})
+
+test('exitChanged does not clear the memory', async () => {
+  const { srv, client } = await service()
+  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') })
+  const session = client.session({ ip: '81.2.69.142' })
+  await session.resolveExit(net.get)
+  session.exitChanged()
+  assert.equal((await tagsWire(session, srv)).timezone, undefined) // the session forgot its exit
+  await session.resolveExit(net.get)
+  assert.equal(net.asked.length, 1) // the memory did not
+  assert.equal((await tagsWire(session, srv)).timezone, 'Europe/London')
+})
+
+test('service errors are a miss kept five minutes and nothing escapes', async () => {
+  let now = 1_700_000_000_000
+  const { srv, client } = await service(new ExitCache(4096, () => now))
+  const net = new Net({
+    'https://ipwho.is/81.2.69.142': new Error('reset'),
+    'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': new Error('timeout'),
+    'https://ipinfo.io/81.2.69.142/json': new Error('refused'),
+  })
+  for (let i = 0; i < 3; i++) {
+    const s = client.session({ ip: '81.2.69.142' })
+    await s.resolveExit(net.get)
+    const w = await tagsWire(s, srv)
+    assert.deepEqual([w.timezone, w.ip], [undefined, '81.2.69.142'])
+  }
+  assert.equal(net.asked.length, 3) // three services, once for three sessions
+  now += 301_000
+  net.answers.clear()
+  net.answers.set('https://ipwho.is/81.2.69.142', who('81.2.69.142', 'Europe/London'))
+  const s = client.session({ ip: '81.2.69.142' })
+  await s.resolveExit(net.get)
+  assert.equal((await tagsWire(s, srv)).timezone, 'Europe/London')
+})
+
+test('an explicit timezone never touches the memory', async () => {
+  const { srv, client, exits } = await service()
+  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const session = client.session({ timezone: 'Asia/Tokyo', ip: '81.2.69.142' })
+  await session.resolveExit(net.get)
+  assert.deepEqual(net.asked, [])
+  assert.equal(exits.size, 0)
+  assert.equal((await tagsWire(session, srv)).timezone, 'Asia/Tokyo')
+})
+
+test('fifty sessions of one address make one request', async () => {
+  const { srv, client } = await service()
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const asked: string[] = []
+  const get: ExitGetter = async (url) => {
+    asked.push(url)
+    await gate
+    return { status: 200, body: who('81.2.69.142', 'Europe/London') }
+  }
+  const sessions = Array.from({ length: 50 }, () => client.session({ ip: '81.2.69.142' }))
+  const all = Promise.all(sessions.map((s) => s.resolveExit(get)))
+  await new Promise((r) => setTimeout(r, 20))
+  release()
+  await all
+  assert.equal(asked.length, 1)
+  for (const s of sessions) assert.equal((await tagsWire(s, srv)).timezone, 'Europe/London')
+})
+
+test('a lookup that ends because the signal aborted is kept nowhere', async () => {
+  const { srv, client, exits } = await service()
+  const ctl = new AbortController()
+  const dying: ExitGetter = async (_url, signal) => {
+    ctl.abort()
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))
+    return { status: 500, body: '' }
+  }
+  const s = client.session({ ip: '81.2.69.142' })
+  await s.resolveExit(dying, undefined, ctl.signal)
+  assert.equal(exits.size, 0)
+  assert.equal((await tagsWire(s, srv)).timezone, undefined)
+  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') })
+  await s.resolveExit(net.get) // the session was not marked resolved: the next call asks again
+  assert.equal(net.asked.length, 1)
+  assert.equal((await tagsWire(s, srv)).timezone, 'Europe/London')
+
+  // asking the exit itself, aborted after the answer arrived, keeps nothing either
+  const late = new AbortController()
+  const arriving: ExitGetter = async () => {
+    queueMicrotask(() => late.abort())
+    return { status: 200, body: who('87.2.3.4', 'America/New_York') }
+  }
+  const d = client.session()
+  await d.resolveExit(arriving, undefined, late.signal)
+  assert.equal(exits.get('87.2.3.4'), undefined)
+  assert.equal((await tagsWire(d, srv)).timezone, undefined)
 })

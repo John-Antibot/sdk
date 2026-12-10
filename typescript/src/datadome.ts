@@ -1,4 +1,4 @@
-import { ExitCache, lookupExit, publicAddress, type ExitGetter, type ExitState } from './exit.ts'
+import { ExitCache, lookupExit, publicAddress, sharedExitCache, type ExitGetter, type ExitState } from './exit.ts'
 import { Transport, type CallOptions, type ClientOptions } from './http.ts'
 
 /** Serves the interstitial and captcha pages. */
@@ -357,8 +357,6 @@ function requireScript(html: string, script?: string): void {
 export class DataDome {
   readonly #http: Transport
   readonly #defaults: SessionOptions
-  readonly #exits = new ExitCache()
-
   constructor(options: DataDomeOptions = {}) {
     this.#http = new Transport('datadome', options, 60_000)
     this.#defaults = options.defaults ?? {}
@@ -371,7 +369,7 @@ export class DataDome {
 
   /** A new browser identity: use one per proxy and cookie jar. */
   session(options: SessionOptions = {}): Session {
-    return new Session(this.#http, options, this.#defaults, this.#exits)
+    return new Session(this.#http, options, this.#defaults)
   }
 }
 
@@ -391,7 +389,7 @@ export class Session {
   #exit: ExitState = { done: false, key: undefined, ip: '', zone: '' }
 
   /** @internal Use `DataDome.session`. */
-  constructor(http: Transport, o: SessionOptions, d: SessionOptions, exits: ExitCache = new ExitCache()) {
+  constructor(http: Transport, o: SessionOptions, d: SessionOptions, exits: ExitCache = sharedExitCache) {
     this.#http = http
     this.#exits = exits
     this.session = o.session || o.sessionKey || d.session || d.sessionKey || ''
@@ -419,6 +417,13 @@ export class Session {
    * `exitChanged`). Nothing is asked when `timezone` is set (your zone wins), when the exit is already resolved for this key and
    * address, and for an `ip` with no place. An exit that cannot be placed leaves the session without a zone, never with the zone of
    * an earlier exit.
+   *
+   * The zone of an address is looked up once for the whole process, whatever the session, client or transport: kept per address for
+   * 24 hours ("no service could place it": 5 minutes), at most 4096 addresses (a few hundred KB), and concurrent sessions of one
+   * address share one request. With `ip` set the memory is read before any request; without it the address is unknown until the
+   * exit says it, so that request cannot be skipped, but its answer is kept for the address it names. A lookup that ends because
+   * `signal` aborted is kept nowhere, not in the memory and not in the session: the next call asks again. `exitChanged()` does not
+   * touch this memory.
    */
   async resolveExit(get: ExitGetter, key?: unknown, signal?: AbortSignal): Promise<void> {
     if (this.timezone) return
@@ -431,15 +436,14 @@ export class Session {
         this.#exit = { done: true, key, ip: '', zone: '' }
         return
       }
-      const hit = this.#exits.get(address)
-      if (hit !== undefined) {
-        this.#exit = { done: true, key, ip: address, zone: hit }
-        return
-      }
+      const known = this.#exits.get(address)
+      const zone = known ?? (await this.#exits.lookup(address, async () => (await lookupExit(get, address, signal)).zone, signal))
+      if (!signal?.aborted) this.#exit = { done: true, key, ip: address, zone }
+      return
     }
-    const found = await lookupExit(get, address ?? '', signal)
-    if (found.ip) this.#exits.put(found.ip, found.zone)
-    this.#exit = { done: true, key, ip: found.ip, zone: found.zone }
+    const found = await lookupExit(get, '', signal)
+    const zone = found.ip ? this.#exits.learn(found.ip, found.zone, signal) : found.zone
+    if (!signal?.aborted) this.#exit = { done: true, key, ip: found.ip, zone }
   }
 
   /** The zone and address this session reports now: the caller's zone, else the one found for the address it is at now, else none. */

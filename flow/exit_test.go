@@ -3,11 +3,13 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/John-Antibot/sdk/datadome"
@@ -179,14 +181,71 @@ func TestFlowDoesNotLookUpWhenTheCallerNamedTheZoneOrOptedOut(t *testing.T) {
 	}
 }
 
+// freshIP is a public address no other test of this process has used: the zone of an address is remembered for the whole process, so a
+// test that needs a first lookup (also under -count=2) takes one nobody asked about yet.
+var freshIPs atomic.Int32
+
+func freshIP() string {
+	n := int(freshIPs.Add(1))
+	return fmt.Sprintf("93.%d.%d.%d", n>>16&255, n>>8&255, n&255)
+}
+
 func TestFlowAsksAboutTheSessionIP(t *testing.T) {
 	c, last := service(t)
-	x := &exitTransport{geo: map[string]string{"https://ipwho.is/87.2.3.4": whoBody("87.2.3.4", "America/New_York")}}
-	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{IP: "87.2.3.4"}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
+	ip := freshIP()
+	x := &exitTransport{geo: map[string]string{"https://ipwho.is/" + ip: whoBody(ip, "America/New_York")}}
+	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if w := last(); w["timezone"] != "America/New_York" || w["ip"] != "87.2.3.4" || x.requests[0].URL != "https://ipwho.is/87.2.3.4" {
+	if w := last(); w["timezone"] != "America/New_York" || w["ip"] != ip || x.requests[0].URL != "https://ipwho.is/"+ip {
 		t.Fatalf("%v %v %s", w["timezone"], w["ip"], x.requests[0].URL)
+	}
+}
+
+// An address is looked up once for the whole process: a second session that names it (here through another client and another
+// transport, as a second task would) makes no request and sends the zone the first one found.
+func TestASecondSessionAtTheSameAddressMakesNoRequest(t *testing.T) {
+	ip := freshIP()
+	geo := map[string]string{"https://ipwho.is/" + ip: whoBody(ip, "Europe/Paris")}
+	c1, last1 := service(t)
+	x1 := &exitTransport{geo: geo}
+	if _, err := SendTags(context.Background(), x1, c1.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
+		t.Fatal(err)
+	}
+	first := last1()
+	if x1.lookups() != 1 || first["timezone"] != "Europe/Paris" {
+		t.Fatalf("first session: %d lookups, timezone %v", x1.lookups(), first["timezone"])
+	}
+	c2, last2 := service(t)
+	x2 := &exitTransport{geo: geo}
+	if _, err := SendTags(context.Background(), x2, c2.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := x2.lookups(); n != 0 {
+		t.Fatalf("second session made %d lookups", n)
+	}
+	if w := last2(); w["timezone"] != first["timezone"] || w["ip"] != ip {
+		t.Fatalf("second session sent %v %v, first sent %v", w["timezone"], w["ip"], first["timezone"])
+	}
+}
+
+// Asking the exit itself finds the address; a later session that knows it skips the request.
+func TestASessionThatDiscoveredTheAddressFeedsTheNext(t *testing.T) {
+	ip := freshIP()
+	c, last := service(t)
+	x := &exitTransport{geo: map[string]string{ownWho: whoBody(ip, "Asia/Tokyo")}}
+	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if x.lookups() != 1 || last()["ip"] != ip {
+		t.Fatalf("discovery: %d lookups, ip %v", x.lookups(), last()["ip"])
+	}
+	y := &exitTransport{}
+	if _, err := SendTags(context.Background(), y, c.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := last(); y.lookups() != 0 || w["timezone"] != "Asia/Tokyo" || w["ip"] != ip {
+		t.Fatalf("second session: %d lookups, wire %v %v", y.lookups(), w["timezone"], w["ip"])
 	}
 }
 

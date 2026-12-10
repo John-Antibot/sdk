@@ -36,15 +36,15 @@ use crate::{Error, Result};
 
 mod exit;
 mod page;
+use exit::ExitState;
 pub use exit::{EXIT_LOOKUP_TIMEOUT, Exit, GetReply, lookup_exit, public_address, usable_zone};
-use exit::{ExitCache, ExitState};
 pub use page::*;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Sends generator calls. Cheap to clone; safe to share across tasks.
 #[derive(Debug, Clone)]
-pub struct Client(Arc<Core>, Arc<ExitCache>);
+pub struct Client(Arc<Core>);
 
 impl Client {
     /// A client for the hosted API with your API key.
@@ -88,10 +88,11 @@ impl Client {
 impl Builder<Client> {
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
-        Ok(Client(
-            Arc::new(self.core("datadome", "/v1/datadome", DEFAULT_TIMEOUT)?),
-            Arc::default(),
-        ))
+        Ok(Client(Arc::new(self.core(
+            "datadome",
+            "/v1/datadome",
+            DEFAULT_TIMEOUT,
+        )?)))
     }
 }
 
@@ -444,8 +445,8 @@ impl Session {
             return;
         }
         self.exit = ExitState::default();
-        if self.ip.is_some() {
-            let Some(known) = address.clone() else {
+        if let Some(ip) = self.ip.as_deref() {
+            let Some(addr) = exit::public_addr(ip) else {
                 self.exit = ExitState {
                     done: true,
                     key,
@@ -453,25 +454,34 @@ impl Session {
                 };
                 return;
             };
-            if let Some(zone) = self.client.1.get(&known) {
-                self.exit = ExitState {
-                    done: true,
-                    key,
-                    ip: Some(known),
-                    zone,
-                };
-                return;
-            }
+            let known = addr.to_string();
+            let asked = known.clone();
+            let zone = exit::shared()
+                .lookup(addr, || async move {
+                    let found = exit::lookup_exit_within(get, Some(&asked), timeout).await;
+                    found.zone
+                })
+                .await;
+            self.exit = ExitState {
+                done: true,
+                key,
+                ip: Some(known),
+                zone: zone.map(|z| z.to_string()),
+            };
+            return;
         }
-        let found = exit::lookup_exit_within(get, address.as_deref(), timeout).await;
-        if let Some(ip) = &found.ip {
-            self.client.1.put(ip, found.zone.clone());
-        }
+        let found = exit::lookup_exit_within(get, None, timeout).await;
+        let zone = match found.ip.as_deref().and_then(exit::public_addr) {
+            Some(addr) => exit::shared()
+                .learn(addr, found.zone)
+                .map(|z| z.to_string()),
+            None => found.zone,
+        };
         self.exit = ExitState {
             done: true,
             key,
             ip: found.ip,
-            zone: found.zone,
+            zone,
         };
     }
 

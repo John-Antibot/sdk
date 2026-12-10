@@ -347,7 +347,7 @@ def _unix_ms(at: datetime) -> int:
     return ((at if at.tzinfo else at.astimezone()) - _EPOCH) // timedelta(milliseconds=1)
 
 
-# The addresses this process has placed (see _exit.py): shared by every session.
+# The addresses this process has placed (see _exit.py): one memory for every client and session of the process.
 _EXITS = ExitCache()
 
 
@@ -406,17 +406,13 @@ class _SessionState:
             if address is None:
                 self._exit = ExitState(done=True, key=key)
                 return None
-            hit = _EXITS.get(address)
-            if hit is not None:
-                self._exit = ExitState(done=True, key=key, ip=address, zone=hit)
-                return None
             return address
         return ""
 
     def _exit_found(self, key: Any, found: Exit) -> None:
-        if found.ip:
-            _EXITS.put(found.ip, found.zone)
-        self._exit = ExitState(done=True, key=key, ip=found.ip, zone=found.zone)
+        """Remembers what asking the exit itself found (address unknown beforehand): the answer is kept for the address it names."""
+        zone = _EXITS.learn(found.ip, found.zone) if found.ip else found.zone
+        self._exit = ExitState(done=True, key=key, ip=found.ip, zone=zone)
 
     def _exit_report(self) -> Tuple[str, str]:
         """The zone and address this session reports now. The zone is the caller's, else the one found for the address the session is
@@ -560,10 +556,21 @@ class Session(_SessionState):
         returns (status, body); key names that exit (any hashable value, such as the transport or the proxy URL; None when you manage
         it with exit_changed). Nothing is asked when timezone is set (your zone wins), when the exit is already resolved for this key
         and address, and for an address with no place. An exit that cannot be placed leaves the session without a zone, never with the
-        zone of an earlier exit."""
+        zone of an earlier exit.
+
+        The zone of an address is looked up once for the whole process, whatever the session, client or transport: kept per address
+        for 24 hours ("no service could place it": 5 minutes), at most 4096 addresses (a few hundred KB), and concurrent sessions
+        of one address share one request. With ip set the memory is read before any request; without it the address is unknown
+        until the exit says it, so that request cannot be skipped, but its answer is kept for the address it names. A lookup that
+        ends early (an exception) is kept nowhere. exit_changed() does not touch this memory."""
         ask = self._exit_wanted(key)
-        if ask is not None:
-            self._exit_found(key, lookup_exit(get, ask))
+        if ask is None:
+            return
+        if not ask:
+            self._exit_found(key, lookup_exit(get))
+            return
+        zone = _EXITS.lookup(ask, lambda: lookup_exit(get, ask).zone)
+        self._exit = ExitState(done=True, key=key, ip=ask, zone=zone)
 
 
 class AsyncSession(_SessionState):
@@ -576,8 +583,17 @@ class AsyncSession(_SessionState):
     async def resolve_exit(self, get: AsyncGetter, key: Any = None) -> None:
         """Session.resolve_exit for asyncio: get is awaited and each request is cut at EXIT_LOOKUP_TIMEOUT."""
         ask = self._exit_wanted(key)
-        if ask is not None:
-            self._exit_found(key, await alookup_exit(get, ask))
+        if ask is None:
+            return
+        if not ask:
+            self._exit_found(key, await alookup_exit(get))
+            return
+
+        async def look() -> str:
+            return (await alookup_exit(get, ask)).zone
+
+        zone = await _EXITS.alookup(ask, look)
+        self._exit = ExitState(done=True, key=key, ip=ask, zone=zone)
 
     async def generate_tags(
         self, *, event: str, cookie: str, site_key: str, version: str = "", script: str = "", referer: str = "",

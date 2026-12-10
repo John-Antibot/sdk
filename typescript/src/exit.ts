@@ -187,10 +187,11 @@ export function publicAddress(ip: string): string | undefined {
 }
 
 const shape = /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/
+const ZONE_NAME_MAX = 64 // the longest IANA name is 32 bytes; also bounds what a service can make the process hold
 
 /** A zone the runtime's tz database knows by that name; anything else (and "Local") is no zone. */
 export function usableZone(name: string): boolean {
-  if (!name || name === 'Local' || !shape.test(name)) return false
+  if (!name || name === 'Local' || name.length > ZONE_NAME_MAX || !shape.test(name)) return false
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name })
     return true
@@ -267,24 +268,161 @@ export async function lookupExit(get: ExitGetter, ip = '', signal?: AbortSignal,
   return out
 }
 
+const CAPACITY = 4096 // addresses, two generations of half each
+const FOUND_TTL_MS = 24 * 3600 * 1000
+const MISS_TTL_MS = 5 * 60 * 1000
+const NAME_LIMIT = 1024 // interned zone names: the tz database has about 600
+
+interface Entry {
+  zone: string // '' = looked up, no service placed it
+  expires: number // ms
+}
+
+const ABORTED = Symbol('aborted')
+
+/** `p`, or ABORTED the moment `signal` aborts (the listener never outlives the wait). */
+function until<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | typeof ABORTED> {
+  if (!signal) return p
+  if (signal.aborted) return Promise.resolve(ABORTED)
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(ABORTED)
+    signal.addEventListener('abort', onAbort, { once: true })
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
 /**
- * A client's memory of addresses it has placed: a zone is kept, an address no service could place is kept for five minutes so a burst
- * of sessions does not ask again and again.
+ * The memory of addresses this process has placed, shared by every client and session. An address does not move between time
+ * zones, and a lookup is a request through the caller's own exit to up to three free services, so the zone of an exit address is
+ * looked up once.
+ *
+ * - The key is the exit ADDRESS, normalized (`publicAddress`), never the proxy or the transport: a rotating gateway is a different
+ *   address per session.
+ * - Memory is bounded by construction: `capacity` addresses (4096) in two generations of half each. New answers go into the current
+ *   one; when it is full it becomes the old one and a fresh one starts. A lookup reads the current one, then the old one, and a hit
+ *   in the old one is promoted, so what is used stays and what is not falls out after one more half. No list, nothing that grows
+ *   with the number of sessions. A full cache holds a few hundred KB.
+ * - An answer is kept 24 hours, "no service could place it" five minutes (a service that was down must not blind the address for
+ *   long, and a miss never replaces a zone that is still fresh).
+ * - An answer that came after the caller's `signal` aborted is never kept: it says nothing about the address.
+ * - Concurrent lookups of one address share one request. The flight ends the moment its request does, whatever way it ends; a
+ *   waiter whose leader ended early asks for itself, once, and a waiter leaves when its own signal aborts.
+ * - Zone names are interned in a table bounded by 1024, so a thousand addresses in one zone hold one string.
+ *
+ * `get` is the hit path: a map read, no promise and no new object.
  */
 export class ExitCache {
-  readonly #m = new Map<string, { zone: string; at: number }>()
+  readonly #half: number
+  readonly #now: () => number
+  #cur = new Map<string, Entry>()
+  #old = new Map<string, Entry>()
+  readonly #names = new Map<string, string>()
+  readonly #flights = new Map<string, Promise<string | undefined>>() // resolves to the zone it kept, undefined when it ended early
 
-  get(ip: string): string | undefined {
-    const hit = this.#m.get(ip)
-    if (!hit || (!hit.zone && Date.now() - hit.at > 300_000)) return undefined
-    return hit.zone
+  constructor(capacity = CAPACITY, now: () => number = Date.now) {
+    this.#half = Math.max(Math.floor(capacity / 2), 1)
+    this.#now = now
   }
 
-  put(ip: string, zone: string): void {
-    if (this.#m.size >= 4096) this.#m.clear()
-    this.#m.set(ip, { zone, at: Date.now() })
+  /** How many addresses are held (never more than the capacity). */
+  get size(): number {
+    return this.#cur.size + this.#old.size
+  }
+
+  /** The fresh answer for `addr` (`''`: no service could place it), `undefined` when nothing fresh is known. */
+  get(addr: string): string | undefined {
+    const now = this.#now()
+    let e = this.#cur.get(addr)
+    if (e) {
+      if (e.expires > now) return e.zone
+      this.#cur.delete(addr)
+      return undefined
+    }
+    e = this.#old.get(addr)
+    if (e) {
+      this.#old.delete(addr)
+      if (e.expires > now) {
+        this.#put(addr, e) // used: it stays
+        return e.zone
+      }
+    }
+    return undefined
+  }
+
+  #put(addr: string, e: Entry): void {
+    if (!this.#cur.has(addr) && this.#cur.size >= this.#half) {
+      this.#old = this.#cur
+      this.#cur = new Map()
+    }
+    this.#cur.set(addr, e)
+  }
+
+  /** Keeps `zone` ('' = nothing placed it) for `addr` and returns the zone held for it afterwards: a miss does not replace a fresh zone. */
+  #store(addr: string, zone: string): string {
+    let ttl = FOUND_TTL_MS
+    if (!zone) {
+      const known = this.get(addr)
+      if (known) return known
+      ttl = MISS_TTL_MS
+    }
+    zone = this.#intern(zone)
+    this.#put(addr, { zone, expires: this.#now() + ttl })
+    return zone
+  }
+
+  #intern(zone: string): string {
+    const shared = this.#names.get(zone)
+    if (shared !== undefined) return shared
+    if (zone && this.#names.size < NAME_LIMIT) this.#names.set(zone, zone)
+    return zone
+  }
+
+  /**
+   * Keeps what asking the exit itself found out about `addr` (the address was unknown until the exit said it, so no lookup could have
+   * been skipped, but the next session that knows the address can). Returns the zone to report: the one found, or, when none was, the
+   * one an earlier answer found. An answer that came after `signal` aborted is not kept.
+   */
+  learn(addr: string, zone: string, signal?: AbortSignal): string {
+    return signal?.aborted ? zone : this.#store(addr, zone)
+  }
+
+  /**
+   * The zone of `addr` from memory, else what `ask()` finds, run once for every concurrent caller of `addr` and kept (unless `signal`
+   * aborted meanwhile). A caller whose `signal` aborts while it waits for another's request gets `''`.
+   */
+  async lookup(addr: string, ask: () => Promise<string>, signal?: AbortSignal): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      const known = this.get(addr)
+      if (known !== undefined) return known
+      const running = this.#flights.get(addr)
+      if (!running) return this.#lead(addr, ask, signal)
+      const kept = await until(running, signal)
+      if (kept === ABORTED) return ''
+      if (kept !== undefined || attempt > 0) return kept ?? ''
+      // the leader ended early: ask for ourselves (once)
+    }
+  }
+
+  /** Runs the one request of a flight and ends the flight whatever happens (a throw included). */
+  async #lead(addr: string, ask: () => Promise<string>, signal?: AbortSignal): Promise<string> {
+    let settle!: (kept: string | undefined) => void
+    const done = new Promise<string | undefined>((resolve) => (settle = resolve))
+    this.#flights.set(addr, done) // before the first await: a caller of the same tick sees it
+    let kept: string | undefined
+    try {
+      const answer = await ask()
+      if (signal?.aborted) return ''
+      kept = this.#store(addr, answer)
+      return kept
+    } finally {
+      if (this.#flights.get(addr) === done) this.#flights.delete(addr)
+      settle(kept)
+    }
   }
 }
+
+/** The one memory of the process: every client and session uses it unless it is handed another. */
+export const sharedExitCache = new ExitCache()
 
 /** What a session has resolved: the exit it asked through (key), the address the answer is for and the zone found. */
 export interface ExitState {
