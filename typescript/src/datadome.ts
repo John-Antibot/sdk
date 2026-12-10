@@ -1,3 +1,4 @@
+import { ExitCache, lookupExit, publicAddress, type ExitGetter, type ExitState } from './exit.ts'
 import { Transport, type CallOptions, type ClientOptions } from './http.ts'
 
 /** Serves the interstitial and captcha pages. */
@@ -240,10 +241,20 @@ export interface SessionOptions {
   userAgent?: string
   /** The default page URL of calls. */
   referer?: string
-  /** An IANA zone, for example America/New_York. */
+  /**
+   * An IANA zone, for example America/New_York. The session has to report the zone of its exit: without one the service draws a US
+   * zone, which an exit anywhere else contradicts, and the interstitial answers t=bv. A `timezone` wins over everything else: nothing
+   * is looked up when it is set.
+   */
   timezone?: string
   /** `getTimezoneOffset()` for that zone (see `jsOffsetMinutes`). */
   timezoneOffset?: number
+  /**
+   * The address the session's requests leave from, as the site sees it (your proxy's public address), when you know it. It is sent
+   * with every call. Without a `timezone`, `resolveExit` finds the zone of that address, and when it cannot the service places the
+   * address itself. Change it when the exit changes.
+   */
+  ip?: string
 }
 
 export interface DataDomeOptions extends ClientOptions {
@@ -346,6 +357,7 @@ function requireScript(html: string, script?: string): void {
 export class DataDome {
   readonly #http: Transport
   readonly #defaults: SessionOptions
+  readonly #exits = new ExitCache()
 
   constructor(options: DataDomeOptions = {}) {
     this.#http = new Transport('datadome', options, 60_000)
@@ -359,7 +371,7 @@ export class DataDome {
 
   /** A new browser identity: use one per proxy and cookie jar. */
   session(options: SessionOptions = {}): Session {
-    return new Session(this.#http, options, this.#defaults)
+    return new Session(this.#http, options, this.#defaults, this.#exits)
   }
 }
 
@@ -372,17 +384,71 @@ export class Session {
   referer: string
   timezone: string
   timezoneOffset: number
+  /** The address the session's requests leave from, when you know it (see `SessionOptions.ip`). */
+  ip: string
   readonly #http: Transport
+  readonly #exits: ExitCache
+  #exit: ExitState = { done: false, key: undefined, ip: '', zone: '' }
 
   /** @internal Use `DataDome.session`. */
-  constructor(http: Transport, o: SessionOptions, d: SessionOptions) {
+  constructor(http: Transport, o: SessionOptions, d: SessionOptions, exits: ExitCache = new ExitCache()) {
     this.#http = http
+    this.#exits = exits
     this.session = o.session || o.sessionKey || d.session || d.sessionKey || ''
     this.device = o.device || d.device || ''
     this.userAgent = o.userAgent || d.userAgent || LATEST_USER_AGENT
     this.referer = o.referer || d.referer || ''
     this.timezone = o.timezone || d.timezone || ''
     this.timezoneOffset = o.timezoneOffset || d.timezoneOffset || 0
+    this.ip = o.ip || d.ip || ''
+  }
+
+  /**
+   * The session's requests now leave from another exit (a rotated proxy, a new connection): what it knew about the old one is
+   * dropped, so nothing of it is sent, and the next `resolveExit` asks again. A session whose `ip` you change needs no call: the zone
+   * it found is for the address it found it for.
+   */
+  exitChanged(): void {
+    this.#exit = { done: false, key: undefined, ip: '', zone: '' }
+  }
+
+  /**
+   * Finds out where this session leaves from, once per exit, and has the session report it: the zone goes out as `timezone` and the
+   * address as `ip` with every later call. `get` makes one GET through the session's exit, without cookies (see `ExitGetter`); `key`
+   * names that exit (the transport, the proxy URL, any value comparable with `===`; leave it out when you manage it with
+   * `exitChanged`). Nothing is asked when `timezone` is set (your zone wins), when the exit is already resolved for this key and
+   * address, and for an `ip` with no place. An exit that cannot be placed leaves the session without a zone, never with the zone of
+   * an earlier exit.
+   */
+  async resolveExit(get: ExitGetter, key?: unknown, signal?: AbortSignal): Promise<void> {
+    if (this.timezone) return
+    const ip = this.ip.trim()
+    const address = ip ? publicAddress(ip) : undefined
+    if (this.#exit.done && this.#exit.key === key && (!ip || this.#exit.ip === address)) return
+    this.#exit = { done: false, key: undefined, ip: '', zone: '' }
+    if (ip) {
+      if (!address) {
+        this.#exit = { done: true, key, ip: '', zone: '' }
+        return
+      }
+      const hit = this.#exits.get(address)
+      if (hit !== undefined) {
+        this.#exit = { done: true, key, ip: address, zone: hit }
+        return
+      }
+    }
+    const found = await lookupExit(get, address ?? '', signal)
+    if (found.ip) this.#exits.put(found.ip, found.zone)
+    this.#exit = { done: true, key, ip: found.ip, zone: found.zone }
+  }
+
+  /** The zone and address this session reports now: the caller's zone, else the one found for the address it is at now, else none. */
+  #exitReport(): { zone: string; ip: string } {
+    const address = this.ip ? (publicAddress(this.ip) ?? '') : ''
+    const ip = this.ip ? address : this.#exit.ip
+    if (this.timezone) return { zone: this.timezone, ip }
+    if (this.#exit.done && this.#exit.zone && (!this.ip || this.#exit.ip === address)) return { zone: this.#exit.zone, ip }
+    return { zone: '', ip }
   }
 
   #identity(): Record<string, unknown> {
@@ -390,7 +456,9 @@ export class Session {
     if (this.session) m.session = m.sessionKey = this.session
     if (this.device) m.device = this.device
     if (this.userAgent) m.userAgent = this.userAgent
-    if (this.timezone) m.timezone = this.timezone
+    const { zone, ip } = this.#exitReport()
+    if (zone) m.timezone = zone
+    if (ip) m.ip = ip
     if (this.timezoneOffset) m.timezoneOffset = this.timezoneOffset
     return m
   }

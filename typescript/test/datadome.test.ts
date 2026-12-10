@@ -327,5 +327,5 @@ test('sec-ch-ua matches Chrome', () => {
 })
 
 test('the session keys', () => {
-  assert.deepEqual(keys(new DataDome().session()), ['device', 'referer', 'session', 'timezone', 'timezoneOffset', 'userAgent'])
+  assert.deepEqual(keys(new DataDome().session()), ['device', 'ip', 'referer', 'session', 'timezone', 'timezoneOffset', 'userAgent'])
 })

@@ -24,11 +24,18 @@ type Session struct {
 	UserAgent string
 	// Referer is the default page URL for calls.
 	Referer string
-	// Timezone (IANA) and TimezoneOffset (see JSOffsetMinutes) are optional overrides. Set Timezone to the zone of the proxy's
-	// location: without it the session reports a US zone, which an exit anywhere else contradicts, and the interstitial
-	// answers t=bv. The service derives the offset from the name; send TimezoneOffset only to replace it.
+	// Timezone (IANA) and TimezoneOffset (see JSOffsetMinutes) are optional overrides. The session has to report the zone of
+	// its exit: without one the service draws a US zone, which an exit anywhere else contradicts, and the interstitial answers
+	// t=bv. Timezone wins over everything else (nothing is looked up when it is set). The service derives the offset from the
+	// name; send TimezoneOffset only to replace it.
 	Timezone       string
 	TimezoneOffset int
+	// IP is the address the session's requests leave from, as the site sees it (your proxy's public address), when you know it.
+	// It is sent with every call. Without a Timezone, the SDK's own lookup (ResolveExit, which flow calls for you) finds the
+	// zone of that address, and when it cannot the service places the address itself. Change it when the exit changes.
+	IP string
+
+	exit exitState
 }
 
 // Session returns a Session from the client defaults, with non-empty override fields winning.
@@ -42,6 +49,7 @@ func (c *Client) Session(overrides Session) *Session {
 		Referer:        nonEmpty(overrides.Referer, c.defaults.Referer),
 		Timezone:       nonEmpty(overrides.Timezone, c.defaults.Timezone),
 		TimezoneOffset: overrides.TimezoneOffset,
+		IP:             nonEmpty(overrides.IP, c.defaults.IP),
 	}
 	if s.TimezoneOffset == 0 {
 		s.TimezoneOffset = c.defaults.TimezoneOffset
@@ -80,8 +88,14 @@ func (s *Session) identity() map[string]any {
 	if s.UserAgent != "" {
 		m["userAgent"] = s.UserAgent
 	}
-	if s.Timezone != "" {
-		m["timezone"] = s.Timezone
+	// The zone: the caller's, else the one found for the exit the session is at now; never the zone of an exit it left. The address
+	// goes along whenever it is known, for the service to place when no zone was found.
+	zone, ip := s.exitFor()
+	if zone != "" {
+		m["timezone"] = zone
+	}
+	if ip != "" {
+		m["ip"] = ip
 	}
 	if s.TimezoneOffset != 0 {
 		m["timezoneOffset"] = s.TimezoneOffset

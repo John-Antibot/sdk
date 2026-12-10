@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The DataDome session reports the zone of its exit, found for you** (Go, Python, TypeScript, Rust). The interstitial answers `t=bv` to a
+  payload whose zone does not fit the address that posts it, and a session that is told nothing reports a US zone. `flow.Solve`,
+  `flow.SolveInterstitial`, `flow.SolveSlider` and `flow.SendTags` (Go) ask free geolocation services (ipwho.is, then get.geojs.io, then
+  ipinfo.io; HTTPS, 3 s each, no cookies) through your own transport which zone the exit is in, once per exit, and send it as `timezone`
+  (and the address as `ip`). Python, TypeScript and Rust, where you drive the requests, have the same lookup as
+  `session.resolve_exit(get, key)` / `resolveExit` with a request function of yours (and `lookup_exit` / `lookupExit` alone). A new
+  `ip` (`Session.IP`, `ip=`, `ip:`) names the exit's address: it is looked up instead of asking the exit, cached per address, and sent so
+  that the service can place it when the lookup cannot. `exit_changed()` / `ExitChanged()` drops what the session knows when the exit
+  changes. Precedence: your `Timezone`, then the SDK's lookup, then (the service) the zone of the `ip`, then the service's US default;
+  an exit that cannot be placed sends no zone, never the zone of an exit the session left. `flow.SolveOptions{NoExitZone: true}` turns the
+  lookup off; Python, TypeScript and Rust do nothing unless you call it.
+- Compatible with the service as it is: it already honours `timezone`. The `ip` is read by the service once its exit-zone lookup is
+  deployed; before that it is ignored.
+
 ## 0.10.0 — 2026-12-07
 
 ### Changed
