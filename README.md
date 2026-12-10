@@ -50,6 +50,8 @@ slider, err := session.GenerateSlider(ctx, &datadome.SliderInput{HTML: html, Cap
 
 Use one `Session` per proxy and cookie jar, and send `session.UserAgent` on every request.
 
+**Set `Timezone` to the zone of the proxy's location** (`client.Session(datadome.Session{Timezone: "Europe/London"})`; the service works out the clock's offset from the name). The browser a payload describes has to sit where its exit address is, and a session that is given no zone reports a US one. That is a fair story for a US exit and an impossible one for any other: from a UK mobile exit the interstitial answered every payload that reported a US zone with `captcha` and `t=bv` (12 of 12), and the same exits with `Europe/London` were accepted (12 of 12). Change it when the session moves to an exit in another place. Look the zone up through the proxy itself (`ipinfo.io/<ip>/json` and `ipwho.is/<ip>` both name it); leave it out only when every exit is in the US.
+
 A session runs as Chrome `datadome.LatestChromeMajor` (159) on macOS unless you set `UserAgent`. Chrome 157, 158 and 159 are supported. **Chrome 156 and older are deprecated** (`datadome.OldestChromeMajor` is 157, `datadome.DeprecatedChrome(userAgent)` tells): on exits DataDome has flagged it walls a 156 claim on every session and accepts the answers to its slider rarely. The service still answers them while it holds a device for them, and will refuse them later.
 
 ### Billing and errors
