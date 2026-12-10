@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The zone of an exit address is looked up once per process** (Go, Python, TypeScript, Rust). The lookup 0.11.0 added kept its
+  answers per client and, in Go, Python and TypeScript, forgot all of them when 4096 were held; now one memory serves every client,
+  session and task of the process, the same policy in all four languages:
+  - *What is kept:* the zone of an exit **address**, never of a proxy or a transport (a rotating gateway is a different address on
+    each session, and one address reached through two proxies is one address; `::ffff:1.2.3.4` and `1.2.3.4` are one address).
+    A found zone lives 24 hours; "no service could place it" lives 5 minutes, and never replaces a zone that is still fresh.
+  - *Memory:* at most 4096 addresses, in two generations of 2048 (when the newer is full it becomes the older and a fresh one
+    starts; a hit in the older is promoted, so what is in use stays and what is not falls out), with no list and no per-entry
+    bookkeeping. A full cache costs a few hundred KB (measured at 4096 addresses: 408 KB in Go, 392 KB in Rust, 622 KB in Python 3.13, 523 KB
+    in Node and 971 KB in Bun) and does not grow with the number of sessions. Zone names are held once, in a table bounded at 1024.
+  - *What is not kept:* an answer that came while the call was being ended by the caller (Go `ctx` cancelled or past its deadline,
+    TypeScript `signal` aborted, Python `asyncio` cancellation or an exception, Rust future dropped or panicked). It says nothing
+    about the address; the session does not remember it either, so the next call asks again. A service that errors or times out
+    is "no answer": it is a miss, kept 5 minutes, and nothing escapes.
+  - *Concurrency:* sessions that ask about one address at the same time share one request (Python: threads and `asyncio` tasks of any
+    loop share it). The record of a request in flight is gone the moment the request ends, whatever way it ends; a waiter whose
+    leader was cancelled asks for itself, once, and a waiter honours its own cancellation.
+  - *Reading it:* with `Session.IP` / `ip` set, the memory is read before any request. Without an address the SDK asks the exit
+    itself, and that request cannot be skipped (the address is unknown until the exit says it); its answer is kept for the address it
+    names, so a later session that knows the address (`Session.IP`) asks nothing. `ExitChanged()` / `exit_changed()` still makes the
+    session forget its own exit and does not clear the memory. Precedence is unchanged: your `Timezone`, then the SDK's lookup, then
+    (the service) the zone of the `ip`, then the service's US default; `flow.SolveOptions{NoExitZone: true}` still turns the lookup
+    off, and an explicit `Timezone` still never touches the memory.
+- Zone names longer than 64 bytes are refused where the SDK has no tz database to check them against (Rust always; Python without
+  a host database; TypeScript); no IANA name is longer than 32.
+
+### Compatibility
+
+- Callers see fewer requests and nothing else. `ExitChanged()` and the other methods keep their signatures. One correction: a
+  `ResolveExit` / `resolve_exit` / `resolveExit` call that ended because its context was cancelled no longer marks the session as
+  resolved without a zone, so a retry on a live context looks the exit up (before, the session stayed without a zone).
+- TypeScript: the exported `ExitCache` (reachable in 0.11.0, accepted by nothing public) now has `get`, `lookup`, `learn` and `size`
+  instead of `get` and `put`, and `DataDome` clients share one instance. Go, Python and Rust keep it internal.
+- Rust: the `tokio` dependency also enables its `sync` feature (no new crate).
+
 ## 0.11.0 — 2026-12-10
 
 ### Added

@@ -12,13 +12,15 @@
 //! about that address instead. Everything is bounded ([`EXIT_LOOKUP_TIMEOUT`] per service) and optional: an exit that cannot be
 //! placed is reported without a zone, and the service then places the address (when it is known) or takes its default.
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use serde_json::Value;
+
+mod cache;
+use cache::ExitCache;
 
 /// Each geolocation request gets this long.
 pub const EXIT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -107,9 +109,9 @@ fn v6_has_no_place(a: Ipv6Addr) -> bool {
         || a.is_unique_local()
 }
 
-/// `ip` as an address that has a place in the world, normalized; `None` for a private, loopback, unspecified, link-local, multicast,
-/// reserved, carrier-grade-NAT or unparseable one.
-pub fn public_address(ip: &str) -> Option<String> {
+/// `ip` as an address that has a place in the world, normalized (an IPv4-mapped IPv6 address is the IPv4 one, a zone id is dropped);
+/// `None` for a private, loopback, unspecified, link-local, multicast, reserved, carrier-grade-NAT or unparseable one.
+pub(crate) fn public_addr(ip: &str) -> Option<IpAddr> {
     let mut s = ip.trim();
     if let Some((head, _zone)) = s.split_once('%') {
         s = head;
@@ -130,13 +132,23 @@ pub fn public_address(ip: &str) -> Option<String> {
         IpAddr::V4(v4) => v4_has_no_place(v4),
         IpAddr::V6(v6) => v6_has_no_place(v6),
     };
-    (!none).then(|| a.to_string())
+    (!none).then_some(a)
 }
 
-/// A zone name with the shape of an IANA one (`Area/Location`, up to two slashes). The SDK ships no tz database, so this is the whole
-/// check; the service refuses a name it does not know.
+/// `ip` as an address that has a place in the world, normalized; `None` for a private, loopback, unspecified, link-local, multicast,
+/// reserved, carrier-grade-NAT or unparseable one.
+pub fn public_address(ip: &str) -> Option<String> {
+    public_addr(ip).map(|a| a.to_string())
+}
+
+/// The longest zone name kept: the longest IANA name is 32 bytes, and a name longer than this is not one however it is spelled (it
+/// also bounds what a service can make the process hold).
+const ZONE_NAME_MAX: usize = 64;
+
+/// A zone name with the shape of an IANA one (`Area/Location`, up to two slashes, at most 64 bytes). The SDK ships no tz database, so
+/// this is the whole check; the service refuses a name it does not know.
 pub fn usable_zone(name: &str) -> bool {
-    if name == "Local" {
+    if name == "Local" || name.len() > ZONE_NAME_MAX {
         return false;
     }
     let mut parts = name.split('/');
@@ -218,29 +230,10 @@ where
     out
 }
 
-/// A client's memory of addresses it has placed: a zone is kept, an address no service could place is kept for five minutes so a burst
-/// of sessions does not ask again and again.
-#[derive(Debug, Default)]
-pub(crate) struct ExitCache(Mutex<HashMap<String, (Option<String>, Instant)>>);
-
-impl ExitCache {
-    const MISS_TTL: Duration = Duration::from_secs(300);
-    const MAX: usize = 4096;
-
-    /// `Some(zone)` when the address is known (`None` inside: placed nowhere), `None` when it has to be asked.
-    pub(crate) fn get(&self, ip: &str) -> Option<Option<String>> {
-        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (zone, at) = m.get(ip)?;
-        (zone.is_some() || at.elapsed() <= Self::MISS_TTL).then(|| zone.clone())
-    }
-
-    pub(crate) fn put(&self, ip: &str, zone: Option<String>) {
-        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if m.len() >= Self::MAX {
-            m.clear();
-        }
-        m.insert(ip.to_string(), (zone, Instant::now()));
-    }
+/// The memory of placed addresses every client and session of the process shares.
+pub(crate) fn shared() -> &'static ExitCache {
+    static SHARED: LazyLock<ExitCache> = LazyLock::new(ExitCache::new);
+    &SHARED
 }
 
 /// What a session has resolved: the exit it asked through (`key`), the address the answer is for and the zone found.
@@ -254,6 +247,8 @@ pub(crate) struct ExitState {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     fn answer(ip: &str, zone: &str) -> GetReply {
@@ -261,6 +256,19 @@ mod tests {
             status: 200,
             body: format!(r#"{{"ip":"{ip}","timezone":"{zone}"}}"#).into_bytes(),
         }
+    }
+
+    // Every client of the process reads and writes one memory.
+    #[test]
+    fn the_process_has_one_memory() {
+        assert!(std::ptr::eq(shared(), shared()));
+        let addr: std::net::IpAddr = "93.184.216.34".parse().unwrap();
+        shared().learn(addr, Some("America/New_York".into()));
+        assert!(shared().len() >= 1);
+        assert_eq!(
+            shared().get(&addr).flatten().as_deref(),
+            Some("America/New_York")
+        );
     }
 
     // The request function ignores its timeout and never answers: the lookup cuts it, each service at its own bound, and goes on.

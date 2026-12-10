@@ -208,6 +208,7 @@ func newService(t *testing.T) (*Client, *captured) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cl.exits = newExitZoneCache(exitCacheCapacity) // a memory of its own: the process-wide one would carry answers from test to test
 	return cl, c
 }
 

@@ -36,15 +36,15 @@ use crate::{Error, Result};
 
 mod exit;
 mod page;
+use exit::ExitState;
 pub use exit::{EXIT_LOOKUP_TIMEOUT, Exit, GetReply, lookup_exit, public_address, usable_zone};
-use exit::{ExitCache, ExitState};
 pub use page::*;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Sends generator calls. Cheap to clone; safe to share across tasks.
 #[derive(Debug, Clone)]
-pub struct Client(Arc<Core>, Arc<ExitCache>);
+pub struct Client(Arc<Core>);
 
 impl Client {
     /// A client for the hosted API with your API key.
@@ -88,10 +88,11 @@ impl Client {
 impl Builder<Client> {
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
-        Ok(Client(
-            Arc::new(self.core("datadome", "/v1/datadome", DEFAULT_TIMEOUT)?),
-            Arc::default(),
-        ))
+        Ok(Client(Arc::new(self.core(
+            "datadome",
+            "/v1/datadome",
+            DEFAULT_TIMEOUT,
+        )?)))
     }
 }
 
@@ -416,6 +417,13 @@ impl Session {
     /// [`Session::exit_changed`]). Nothing is asked when a `timezone` is set (your zone wins), when the exit is already resolved for
     /// this key and address, and for an `ip` with no place. An exit that cannot be placed leaves the session without a zone, never
     /// with the zone of an earlier exit.
+    ///
+    /// The zone of an address is looked up once for the whole process, whatever the session, client or transport: kept per address
+    /// for 24 hours ("no service could place it": 5 minutes), at most 4096 addresses (a few hundred KB), and concurrent sessions of
+    /// one address share one request. With an `ip` set the memory is read before any request; without it the address is unknown
+    /// until the exit says it, so that request cannot be skipped, but its answer is kept for the address it names. A lookup whose
+    /// future is dropped (a timeout, a cancelled task) is kept nowhere, not in the memory and not in the session: the next call
+    /// asks again. [`Session::exit_changed`] does not touch this memory.
     pub async fn resolve_exit<F, Fut, E>(&mut self, mut get: F, key: Option<&str>)
     where
         F: FnMut(String, Duration) -> Fut,
@@ -444,8 +452,8 @@ impl Session {
             return;
         }
         self.exit = ExitState::default();
-        if self.ip.is_some() {
-            let Some(known) = address.clone() else {
+        if let Some(ip) = self.ip.as_deref() {
+            let Some(addr) = exit::public_addr(ip) else {
                 self.exit = ExitState {
                     done: true,
                     key,
@@ -453,25 +461,34 @@ impl Session {
                 };
                 return;
             };
-            if let Some(zone) = self.client.1.get(&known) {
-                self.exit = ExitState {
-                    done: true,
-                    key,
-                    ip: Some(known),
-                    zone,
-                };
-                return;
-            }
+            let known = addr.to_string();
+            let asked = known.clone();
+            let zone = exit::shared()
+                .lookup(addr, || async move {
+                    let found = exit::lookup_exit_within(get, Some(&asked), timeout).await;
+                    found.zone
+                })
+                .await;
+            self.exit = ExitState {
+                done: true,
+                key,
+                ip: Some(known),
+                zone: zone.map(|z| z.to_string()),
+            };
+            return;
         }
-        let found = exit::lookup_exit_within(get, address.as_deref(), timeout).await;
-        if let Some(ip) = &found.ip {
-            self.client.1.put(ip, found.zone.clone());
-        }
+        let found = exit::lookup_exit_within(get, None, timeout).await;
+        let zone = match found.ip.as_deref().and_then(exit::public_addr) {
+            Some(addr) => exit::shared()
+                .learn(addr, found.zone)
+                .map(|z| z.to_string()),
+            None => found.zone,
+        };
         self.exit = ExitState {
             done: true,
             key,
             ip: found.ip,
-            zone: found.zone,
+            zone,
         };
     }
 

@@ -19,7 +19,6 @@ import (
 	"net/netip"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata" // zone names are checked against the tz database, whatever the host ships
 )
@@ -177,42 +176,6 @@ func LookupExit(ctx context.Context, get Getter, ip string) Exit {
 	return out
 }
 
-// exitCache is a Client's memory of addresses it has placed: a zone is kept, an address no service could place is kept for
-// exitMissTTL so a burst of sessions does not ask again and again.
-type exitCache struct {
-	mu sync.Mutex
-	m  map[string]exitEntry
-}
-
-type exitEntry struct {
-	zone string
-	at   time.Time
-}
-
-const (
-	exitMissTTL  = 5 * time.Minute
-	exitCacheMax = 4096
-)
-
-func (c *exitCache) get(ip string) (zone string, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, found := c.m[ip]
-	if !found || (e.zone == "" && time.Since(e.at) > exitMissTTL) {
-		return "", false
-	}
-	return e.zone, true
-}
-
-func (c *exitCache) put(ip, zone string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil || len(c.m) >= exitCacheMax {
-		c.m = map[string]exitEntry{}
-	}
-	c.m[ip] = exitEntry{zone: zone, at: time.Now()}
-}
-
 // exitState is what a Session has resolved: the exit it asked through (key), the address it was for and the zone found.
 type exitState struct {
 	done bool
@@ -222,7 +185,8 @@ type exitState struct {
 }
 
 // ExitChanged tells the session its requests now leave from another exit (a rotated proxy, a new connection): what it knew about the
-// old one is dropped, so nothing of it is sent, and the next ResolveExit (flow does it for you) asks again. A session whose IP the
+// old one is dropped, so nothing of it is sent, and the next ResolveExit (flow does it for you) asks again. It does not touch the
+// process-wide memory of addresses (see below): an address does not forget its zone because a session left it. A session whose IP the
 // caller changes needs no call: the zone it found is for the address it found it for. A transport that is not the one the last
 // resolution went through counts as a new exit too (flow passes its Transport as the key).
 func (s *Session) ExitChanged() { s.exit = exitState{} }
@@ -232,6 +196,13 @@ func (s *Session) ExitChanged() { s.exit = exitState{} }
 // comparable value, nil when the caller manages it with ExitChanged). It does nothing when Session.Timezone is set (the caller's zone
 // wins and nothing is looked up), when the session's exit was already resolved for this key and address, and for an address with no
 // place. An exit that cannot be placed leaves the session without a zone, never with the zone of an earlier exit.
+//
+// The zone of an address is looked up once for the whole process: the answer is kept per ADDRESS (never per proxy or session) for 24
+// hours, "no service could place it" for 5 minutes, at most 4096 addresses in all (a few hundred KB), and concurrent sessions that
+// ask about one address share one request. With Session.IP set the memory is read before any request. Without it the address is
+// unknown until the exit says it, so that request cannot be skipped; its answer is kept for the address it names, and a later session
+// that knows the address skips the request. A lookup that ends because ctx did is kept nowhere, not in the memory and not in the
+// session: the next call asks again.
 func (s *Session) ResolveExit(ctx context.Context, get Getter, key any) {
 	if s.Timezone != "" || s.client == nil {
 		return
@@ -243,24 +214,26 @@ func (s *Session) ResolveExit(ctx context.Context, get Getter, key any) {
 		return
 	}
 	s.exit = exitState{}
-	ip := strings.TrimSpace(s.IP)
-	if ip != "" {
+	if ip := strings.TrimSpace(s.IP); ip != "" {
 		a, ok := publicAddr(ip)
 		if !ok {
 			s.exit = exitState{done: true, key: key}
 			return
 		}
-		ip = a.String()
-		if zone, hit := s.client.exits.get(ip); hit {
-			s.exit = exitState{done: true, key: key, ip: ip, zone: zone}
-			return
+		zone := s.client.exits.lookup(ctx, a, func() string { return LookupExit(ctx, get, a.String()).Zone })
+		if ctx.Err() == nil {
+			s.exit = exitState{done: true, key: key, ip: a.String(), zone: zone}
 		}
+		return
 	}
-	e := LookupExit(ctx, get, ip)
-	if e.IP != "" {
-		s.client.exits.put(e.IP, e.Zone)
+	e := LookupExit(ctx, get, "")
+	zone := e.Zone
+	if a, ok := publicAddr(e.IP); ok {
+		zone = s.client.exits.learn(ctx, a, zone)
 	}
-	s.exit = exitState{done: true, key: key, ip: e.IP, zone: e.Zone}
+	if ctx.Err() == nil {
+		s.exit = exitState{done: true, key: key, ip: e.IP, zone: zone}
+	}
 }
 
 func normalizeIP(ip string) string {

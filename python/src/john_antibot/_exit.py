@@ -20,6 +20,8 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -65,13 +67,14 @@ def public_address(ip: str) -> Optional[str]:
 
 
 _SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$")
+_ZONE_NAME_MAX = 64  # the longest IANA name is 32 bytes; also bounds what a service can make the process hold
 _tz_database: Optional[bool] = None
 
 
 def usable_zone(name: str) -> bool:
     """A zone the tz database knows by that name (its shape alone when the host ships none); anything else is no zone."""
     global _tz_database
-    if not name or name == "Local" or not _SHAPE.match(name):
+    if not name or name == "Local" or len(name) > _ZONE_NAME_MAX or not _SHAPE.match(name):
         return False
     if _tz_database is None:
         try:
@@ -182,30 +185,170 @@ async def alookup_exit(get: AsyncGetter, ip: str = "") -> Exit:
     return plan.out
 
 
+_CAPACITY = 4096  # addresses, two generations of half each
+_FOUND_TTL = 24 * 3600.0
 _MISS_TTL = 300.0
-_CACHE_MAX = 4096
+_NAME_LIMIT = 1024  # interned zone names: the tz database has about 600
+
+
+class _Flight:
+    """One request in progress for one address. done holds the zone it kept ("" = nothing placed it) or None when it ended early."""
+
+    __slots__ = ("done",)
+
+    def __init__(self) -> None:
+        self.done: "Future[Optional[str]]" = Future()
+
+
+def _wait_limit() -> float:
+    """The longest a lookup can take when its request function honours the timeout it is given: a waiter gives up after it."""
+    return len(_SOURCES) * EXIT_LOOKUP_TIMEOUT + 1.0
 
 
 class ExitCache:
-    """A client's memory of addresses it has placed: a zone is kept, an address no service could place is kept for five minutes so a
-    burst of sessions does not ask again and again."""
+    """The memory of addresses this process has placed, shared by every session (sync and async, any thread or event loop).
 
-    def __init__(self) -> None:
+    An address does not move between time zones, and a lookup is a request through the caller's own exit to up to three free
+    services, so the zone of an exit address is looked up once.
+
+    * The key is the exit ADDRESS, normalized (``public_address``), never the proxy or the transport: a rotating gateway is a
+      different address per session.
+    * Memory is bounded by construction: ``capacity`` addresses (4096) in two generations of half each. New answers go into the
+      current one; when it is full it becomes the old one and a fresh one starts. A lookup reads the current one, then the old one,
+      and a hit in the old one is promoted, so what is used stays and what is not falls out after one more half. No list, no
+      per-entry bookkeeping, nothing that grows with the number of sessions. A full cache holds a few hundred KB.
+    * An answer is kept 24 hours, "no service could place it" five minutes (a service that was down must not blind the address for
+      long, and a miss never replaces a zone that is still fresh).
+    * An answer that came while the caller was being cancelled (an asyncio cancellation, an exception that ended the request) is
+      never kept: it says nothing about the address.
+    * Concurrent lookups of one address, from threads and tasks of any loop, share one request. The flight ends the moment its
+      request does, whatever way it ends; a waiter whose leader ended early asks for itself, once.
+    * Zone names are interned in a table bounded by ``_NAME_LIMIT``, so a thousand addresses in one zone hold one string.
+
+    A hit takes the lock for a dict read and builds no container.
+    """
+
+    def __init__(self, capacity: int = _CAPACITY, clock: Callable[[], float] = time.monotonic) -> None:
         self._lock = threading.Lock()
-        self._m: Dict[str, Tuple[str, float]] = {}
+        self._half = max(capacity // 2, 1)
+        self._clock = clock
+        self._cur: Dict[str, Tuple[str, float]] = {}  # address -> (zone, expires); zone "" = nothing placed it
+        self._old: Dict[str, Tuple[str, float]] = {}
+        self._names: Dict[str, str] = {}
+        self._flights: Dict[str, _Flight] = {}
 
-    def get(self, ip: str) -> Optional[str]:
-        with self._lock:
-            hit = self._m.get(ip)
-        if hit is None or (not hit[0] and time.monotonic() - hit[1] > _MISS_TTL):
+    def _get_locked(self, addr: str) -> Optional[str]:
+        """The fresh answer for addr, None when nothing fresh is known. An expired entry is dropped; one found in old is promoted."""
+        now = self._clock()
+        hit = self._cur.get(addr)
+        if hit is not None:
+            if hit[1] > now:
+                return hit[0]
+            del self._cur[addr]
             return None
-        return hit[0]
+        hit = self._old.pop(addr, None)
+        if hit is not None and hit[1] > now:
+            self._put_locked(addr, hit)  # used: it stays
+            return hit[0]
+        return None
 
-    def put(self, ip: str, zone: str) -> None:
+    def _put_locked(self, addr: str, entry: Tuple[str, float]) -> None:
+        if addr not in self._cur and len(self._cur) >= self._half:
+            self._old, self._cur = self._cur, {}
+        self._cur[addr] = entry
+
+    def _store_locked(self, addr: str, zone: str) -> str:
+        """Keeps zone ("" = nothing placed it) for addr; returns the zone the cache holds for it afterwards: a miss does not replace a
+        zone that is still fresh."""
+        ttl = _FOUND_TTL
+        if not zone:
+            known = self._get_locked(addr)
+            if known:
+                return known
+            ttl = _MISS_TTL
+        zone = self._intern(zone)
+        self._put_locked(addr, (zone, self._clock() + ttl))
+        return zone
+
+    def _intern(self, zone: str) -> str:
+        shared = self._names.get(zone)
+        if shared is not None:
+            return shared
+        if zone and len(self._names) < _NAME_LIMIT:
+            self._names[zone] = zone
+        return zone
+
+    def learn(self, addr: str, zone: str) -> str:
+        """Keeps what asking the exit itself found out about addr (the address was unknown until the exit said it, so no lookup could
+        have been skipped, but the next session that knows the address can). Returns the zone to report: the one found, or, when none
+        was, the one an earlier answer found."""
         with self._lock:
-            if len(self._m) >= _CACHE_MAX:
-                self._m = {}
-            self._m[ip] = (zone, time.monotonic())
+            return self._store_locked(addr, zone)
+
+    def _end(self, addr: str, flight: _Flight, answer: Optional[str]) -> str:
+        """Ends the leader's flight: keeps the answer (None = the request ended early: nothing is kept) and wakes the waiters."""
+        with self._lock:
+            zone = None if answer is None else self._store_locked(addr, answer)
+            if self._flights.get(addr) is flight:
+                del self._flights[addr]
+        flight.done.set_result(zone)
+        return zone or ""
+
+    def lookup(self, addr: str, ask: Callable[[], str]) -> str:
+        """The zone of addr from memory, else ``ask()``'s, run once for every concurrent caller of addr and kept."""
+        attempt = 0
+        while True:
+            with self._lock:
+                zone = self._get_locked(addr)
+                if zone is not None:
+                    return zone
+                flight = self._flights.get(addr)
+                leader = flight is None
+                if flight is None:
+                    flight = self._flights[addr] = _Flight()
+            if leader:
+                answer: Optional[str] = None
+                try:
+                    answer = ask()
+                finally:
+                    zone = self._end(addr, flight, answer)
+                return zone
+            try:
+                kept = flight.done.result(_wait_limit())
+            except FutureTimeout:
+                return ""  # the leader is stuck past the longest a lookup takes: this caller goes on without a zone
+            if kept is not None or attempt:
+                return kept or ""
+            attempt += 1  # the leader ended early: ask for ourselves (once)
+
+    async def alookup(self, addr: str, ask: Callable[[], Awaitable[str]]) -> str:
+        """lookup for asyncio. A caller that is cancelled leaves its wait without touching the request."""
+        attempt = 0
+        while True:
+            with self._lock:
+                zone = self._get_locked(addr)
+                if zone is not None:
+                    return zone
+                flight = self._flights.get(addr)
+                leader = flight is None
+                if flight is None:
+                    flight = self._flights[addr] = _Flight()
+            if leader:
+                answer: Optional[str] = None
+                try:
+                    answer = await ask()
+                finally:
+                    zone = self._end(addr, flight, answer)
+                return zone
+            # shielded: cancelling this waiter must not cancel the flight's future, which every other waiter and the leader share
+            waiting = asyncio.shield(asyncio.wrap_future(flight.done, loop=asyncio.get_running_loop()))
+            try:
+                kept = await asyncio.wait_for(waiting, _wait_limit())
+            except asyncio.TimeoutError:
+                return ""
+            if kept is not None or attempt:
+                return kept or ""
+            attempt += 1
 
 
 @dataclass
