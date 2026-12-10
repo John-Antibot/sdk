@@ -100,8 +100,9 @@ test('a full cache stays within its capacity, in entries and in bytes, whatever 
   console.log(`a cache of ${cache.size} addresses: heap +${Math.round((after - empty) / 1024)} KB since the start (JIT and feedback included), ${Math.round((after - warm) / 1024)} KB over the last 200000 addresses (heap measured: ${!!heap})`)
   assert.ok(cache.size <= 4096, `${cache.size} addresses kept`)
   if (heap) {
-    assert.ok(after - warm < 1024 * 1024, `the heap grew by ${after - warm} bytes over 200000 more addresses`)
-    assert.ok(after - empty < 4 * 1024 * 1024, `a full cache retains ${after - empty} bytes`)
+    // the heap of a running JS engine moves with its JIT and feedback; an unbounded cache would hold 200000 more entries (tens of MB)
+    assert.ok(after - warm < 4 * 1024 * 1024, `the heap grew by ${after - warm} bytes over 200000 more addresses`)
+    assert.ok(after - empty < 8 * 1024 * 1024, `a full cache retains ${after - empty} bytes`)
   }
 })
 
