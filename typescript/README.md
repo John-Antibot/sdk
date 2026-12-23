@@ -3,7 +3,7 @@
 TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.11.1/john-antibot-sdk-0.11.1.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.12.0/john-antibot-sdk-0.12.0.tgz
 ```
 
 | Class | |
