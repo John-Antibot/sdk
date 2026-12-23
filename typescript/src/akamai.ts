@@ -89,7 +89,7 @@ interface AkamaiReply {
   userAgent: string
 }
 
-export interface AkamaiResult extends AkamaiReply {
+export interface AkamaiPayloadResult extends AkamaiReply {
   /** The sensor_data value, the SBSD body, the telemetry header value or the get_params path. */
   payload: string
   /** The chain's state: send it in the next call of this chain. */
@@ -119,21 +119,21 @@ export class Akamai {
   }
 
   /** The next `sensor_data`. Post `{"sensor_data": payload}` to `scriptUrl` as `text/plain;charset=UTF-8`. */
-  async generateSensor(input: AkamaiSensorInput): Promise<AkamaiResult> {
+  async generateSensor(input: AkamaiSensorInput): Promise<AkamaiPayloadResult> {
     const { ip, acceptLanguage, abck, bmsz, version } = input ?? ({} as never)
     if (!ip || !acceptLanguage || !abck || !bmsz) throw new Error('akamai: a sensor needs ip, acceptLanguage, abck and bmsz')
     return this.#chained('sensor', input, { ip, acceptLanguage, abck, bmsz, version })
   }
 
   /** The next SBSD body. Post `{"body": payload}` as `application/json` to `scriptUrl` without its query (keep `?t=…`). */
-  async generateSbsd(input: AkamaiSbsdInput): Promise<AkamaiResult> {
+  async generateSbsd(input: AkamaiSbsdInput): Promise<AkamaiPayloadResult> {
     const { ip, acceptLanguage, uuid, o } = input ?? ({} as never)
     if (!ip || !acceptLanguage || !uuid || !o) throw new Error('akamai: sbsd needs ip, acceptLanguage, uuid and o')
     return this.#chained('sbsd', input, { ip, acceptLanguage, uuid, o })
   }
 
   /** A whole `Akamai-BM-Telemetry` header value. Make one for every protected request. */
-  async generateTelemetry(input: AkamaiTelemetryInput): Promise<AkamaiResult> {
+  async generateTelemetry(input: AkamaiTelemetryInput): Promise<AkamaiPayloadResult> {
     const { ip, acceptLanguage, abck, bmsz, j, version } = input ?? ({} as never)
     if (!ip || !acceptLanguage || !abck || !bmsz) throw new Error('akamai: telemetry needs ip, acceptLanguage, abck and bmsz')
     return this.#chained('telemetry', input, { ip, acceptLanguage, abck, bmsz, j, version })
@@ -143,7 +143,7 @@ export class Akamai {
    * The path and query of the script's `get_params` request, as `payload`. GET it on the site and pass the `j` of the answer, with
    * this result's `context`, to `generateTelemetry`. Free.
    */
-  async telemetryParams(input: AkamaiTelemetryParamsInput): Promise<AkamaiResult> {
+  async telemetryParams(input: AkamaiTelemetryParamsInput): Promise<AkamaiPayloadResult> {
     return this.#chained('telemetry-params', input ?? ({} as never), { acceptLanguage: input?.acceptLanguage })
   }
 
@@ -163,14 +163,14 @@ export class Akamai {
    * One call of a chain, naming the script by `context` when there is one, else by `scriptHash`, else by its body. A 422
    * `script_required` is answered once by sending the body: in place of `scriptHash`, or beside `context`.
    */
-  async #chained(task: string, input: AkamaiChainInput, fields: Record<string, string | undefined>): Promise<AkamaiResult> {
+  async #chained(task: string, input: AkamaiChainInput, fields: Record<string, string | undefined>): Promise<AkamaiPayloadResult> {
     const { script, scriptHash, context, pageUrl, pageHtml, scriptUrl, userAgent, session, signal } = input
     if (!script && !scriptHash && !context) throw new Error('akamai: a call needs script, scriptHash or context')
     if (!pageUrl || !scriptUrl) throw new Error('akamai: a call needs pageUrl and scriptUrl')
     const named = context ? { context } : scriptHash ? { scriptHash } : { script }
     const body = present({ ...fields, ...named, pageUrl, pageHtml, scriptUrl, userAgent, session })
-    const send = (b: Record<string, string>) => this.#http.call<AkamaiResult>('POST', `/v1/akamai/${task}`, b, signal)
-    let out: AkamaiResult
+    const send = (b: Record<string, string>) => this.#http.call<AkamaiPayloadResult>('POST', `/v1/akamai/${task}`, b, signal)
+    let out: AkamaiPayloadResult
     try {
       out = await send(body)
     } catch (err) {

@@ -81,7 +81,7 @@ func ScriptHash(script string) string {
 
 // GenerateSensor returns the next sensor_data for the _abck cookie. Post {"sensor_data": Payload} to ScriptURL as
 // text/plain;charset=UTF-8.
-func (c *Client) GenerateSensor(ctx context.Context, in *SensorInput) (*Result, error) {
+func (c *Client) GenerateSensor(ctx context.Context, in *SensorInput) (*PayloadResult, error) {
 	if in == nil {
 		return nil, errors.New("akamai: input is nil")
 	}
@@ -95,7 +95,7 @@ func (c *Client) GenerateSensor(ctx context.Context, in *SensorInput) (*Result, 
 
 // GenerateSBSD returns the next SBSD body. Post {"body": Payload} as application/json to ScriptURL without its query (keep
 // ?t=… when the script URL has a t parameter).
-func (c *Client) GenerateSBSD(ctx context.Context, in *SBSDInput) (*Result, error) {
+func (c *Client) GenerateSBSD(ctx context.Context, in *SBSDInput) (*PayloadResult, error) {
 	if in == nil {
 		return nil, errors.New("akamai: input is nil")
 	}
@@ -108,7 +108,7 @@ func (c *Client) GenerateSBSD(ctx context.Context, in *SBSDInput) (*Result, erro
 }
 
 // GenerateTelemetry returns a whole Akamai-BM-Telemetry header value. Make one for every protected request.
-func (c *Client) GenerateTelemetry(ctx context.Context, in *TelemetryInput) (*Result, error) {
+func (c *Client) GenerateTelemetry(ctx context.Context, in *TelemetryInput) (*PayloadResult, error) {
 	if in == nil {
 		return nil, errors.New("akamai: input is nil")
 	}
@@ -122,7 +122,7 @@ func (c *Client) GenerateTelemetry(ctx context.Context, in *TelemetryInput) (*Re
 
 // TelemetryParams returns, as Payload, the path and query of the script's get_params request. GET it on the site and pass the j of
 // the answer, with this result's Context, to GenerateTelemetry. It is free.
-func (c *Client) TelemetryParams(ctx context.Context, in *TelemetryParamsInput) (*Result, error) {
+func (c *Client) TelemetryParams(ctx context.Context, in *TelemetryParamsInput) (*PayloadResult, error) {
 	if in == nil {
 		return nil, errors.New("akamai: input is nil")
 	}
@@ -160,7 +160,7 @@ type chain struct {
 
 // chained sends one call of a chain, naming the script by the context when there is one, else by scriptHash, else by its body.
 // A 422 script_required is answered once by sending the body: in place of scriptHash, or beside the context.
-func (c *Client) chained(ctx context.Context, route string, ch chain, fields map[string]string) (*Result, error) {
+func (c *Client) chained(ctx context.Context, route string, ch chain, fields map[string]string) (*PayloadResult, error) {
 	if ch.script == "" && ch.scriptHash == "" && ch.context == "" {
 		return nil, errors.New("akamai: a call needs script, scriptHash or context")
 	}
@@ -178,7 +178,7 @@ func (c *Client) chained(ctx context.Context, route string, ch chain, fields map
 		fields["script"] = ch.script
 	}
 	body := nonEmpty(fields)
-	var out Result
+	var out PayloadResult
 	err := c.post(ctx, route, body, &out)
 	if _, sent := body["script"]; !sent && ch.script != "" && IsScriptRequired(err) {
 		delete(body, "scriptHash")

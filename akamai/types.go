@@ -101,8 +101,8 @@ type PixelInput struct {
 	Session        string
 }
 
-// Result is the answer of a chained call.
-type Result struct {
+// PayloadResult is the answer of a chained call.
+type PayloadResult struct {
 	// Payload is the sensor_data value, the SBSD body, the telemetry header value or the get_params path.
 	Payload string `json:"payload"`
 	// Context carries the chain's state: send it in the next call of this chain.
@@ -126,7 +126,7 @@ type PixelResult struct {
 }
 
 // HTTPHeaders returns Headers ready to merge into a request to the site.
-func (r *Result) HTTPHeaders() http.Header {
+func (r *PayloadResult) HTTPHeaders() http.Header {
 	if r == nil {
 		return http.Header{}
 	}
