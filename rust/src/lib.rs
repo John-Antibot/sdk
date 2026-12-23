@@ -1,4 +1,5 @@
-//! Client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance.
+//! Client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's
+//! balance.
 //!
 //! | Module | |
 //! |---|---|
@@ -6,6 +7,7 @@
 //! | [`cloudflare`] | Cloudflare challenge, Turnstile and JSD solves, as jobs through your proxy. |
 //! | [`recaptcha`] | reCAPTCHA v3 tokens, classic and Enterprise, as jobs through your proxy. |
 //! | [`kasada`] | Kasada `/tl` payloads from the ips.js your client fetched. |
+//! | [`akamai`] | Akamai sensor, SBSD, telemetry and pixel payloads; SEC-CPT computed locally. |
 //! | [`account`] | The balance of your key's account. |
 //!
 //! Every client is built from your API key, is cheap to clone and is `Send + Sync`. Every call returns [`Result`], whose
@@ -33,6 +35,7 @@
 #![warn(missing_docs)]
 
 pub mod account;
+pub mod akamai;
 pub mod cloudflare;
 pub mod datadome;
 mod http;
@@ -120,6 +123,12 @@ impl Error {
     /// `400`: the input was refused (the proxy, the user agent, a field).
     pub fn is_bad_request(&self) -> bool {
         self.api_status(400)
+    }
+
+    /// Akamai: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent
+    /// again.
+    pub fn is_script_required(&self) -> bool {
+        matches!(self, Error::Api { status: 422, message, .. } if message.contains("script_required"))
     }
 
     /// `401`: the key is missing, unknown or revoked, or its account is disabled.
