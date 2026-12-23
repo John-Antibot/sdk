@@ -240,9 +240,9 @@ ch, err := akamai.ParseSecChallenge(body) // the 428 body: JSON, or the HTML ifr
 step, err := ch.Solve(ctx, secCpt)        // secCpt: the sec_cpt cookie of that reply
 // 1. wait step.WaitSeconds
 // 2. POST step.Payload to step.PostPath as text/plain;charset=UTF-8 (behavioral has none)
+next, ok := ch.NextRound(reply) // the POST's reply: a new token is another round, so Solve next and post it without waiting
 // 3. when step.Sensors, post sensors for the script of the page at step.BrandingPath (a new chain, at most three)
-// 4. GET step.VerifyPath
-next, ok := ch.NextRound(reply) // a reply with a new token is another round: Solve next and post it without waiting
+// 4. GET step.VerifyPath (a new token in this reply is another round too)
 // You are through when sec_cpt contains ~3~.
 ```
 

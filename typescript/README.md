@@ -230,9 +230,9 @@ const challenge = parseSecChallenge(body) // the 428 body: JSON, or the HTML ifr
 const step = await challenge.solve(secCpt, { signal }) // secCpt: the sec_cpt cookie of that reply
 // 1. wait step.waitSeconds
 // 2. POST step.payload to step.postPath as text/plain;charset=UTF-8 (behavioral has none)
+const next = challenge.nextRound(reply) // the POST's reply: a new token is another round, so solve it and post without waiting
 // 3. when step.sensors, post sensors for the script of the page at step.brandingPath (a new chain, at most three)
-// 4. GET step.verifyPath
-const next = challenge.nextRound(reply) // a reply with a new token is another round: solve it and post without waiting
+// 4. GET step.verifyPath (a new token in this reply is another round too)
 // You are through when sec_cpt contains ~3~.
 ```
 

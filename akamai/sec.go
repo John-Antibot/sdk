@@ -4,9 +4,10 @@ package akamai
 //
 //	ch, err := akamai.ParseSecChallenge(body) // the 428 body, JSON or HTML
 //	step, err := ch.Solve(ctx, secCpt)        // the sec_cpt cookie of that reply
-//	// wait step.WaitSeconds, then POST step.Payload to step.PostPath as text/plain;charset=UTF-8;
-//	// when step.Sensors, post sensors for the script of step.BrandingPath (a new chain); then GET step.VerifyPath.
-//	next, ok := ch.NextRound(reply) // a reply with a new token is another round
+//	// wait step.WaitSeconds, then POST step.Payload to step.PostPath as text/plain;charset=UTF-8
+//	next, ok := ch.NextRound(reply) // the POST's reply: a new token is another round, solved and posted without waiting
+//	// when step.Sensors, post sensors for the script of step.BrandingPath (a new chain); then GET step.VerifyPath,
+//	// whose reply can carry another round too.
 //
 // You are through when sec_cpt contains ~3~.
 //

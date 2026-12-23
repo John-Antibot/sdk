@@ -271,9 +271,9 @@ let challenge = akamai::parse_sec_challenge(&body)?; // the 428 body: JSON, or t
 let step = challenge.solve(&sec_cpt)?;               // the sec_cpt cookie of that reply
 // 1. wait step.wait_seconds
 // 2. POST step.payload to step.post_path as text/plain;charset=UTF-8 (behavioral has none)
+let next = challenge.next_round(&reply); // the POST's reply: a new token is another round, so solve it and post without waiting
 // 3. when step.sensors, post sensors for the script of the page at step.branding_path (a new chain, at most three)
-// 4. GET step.verify_path
-let next = challenge.next_round(&reply); // a reply with a new token is another round: solve it and post without waiting
+// 4. GET step.verify_path (a new token in this reply is another round too)
 // You are through when sec_cpt contains ~3~.
 ```
 
