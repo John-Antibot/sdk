@@ -1,5 +1,5 @@
-// SHA-256 of a string's UTF-8 bytes, as lowercase hex. Synchronous and dependency-free: the SDK runs on Node 18 (no global
-// crypto), Bun and the browser alike, and x-kpsdk-cd needs about ten of these per request.
+// SHA-256 of a string's UTF-8 bytes. Synchronous and dependency-free: the SDK runs on Node 18 (no global crypto), Bun and the
+// browser alike; x-kpsdk-cd needs about ten of these per request and a SEC-CPT proof of work many thousands.
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
   0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -9,8 +9,15 @@ const K = new Uint32Array([
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ])
 
+const encoder = new TextEncoder()
+
 export function sha256Hex(text: string): string {
-  const data = new TextEncoder().encode(text)
+  return Array.from(sha256Words(text), (x) => x.toString(16).padStart(8, '0')).join('')
+}
+
+/** The digest as its eight big-endian 32-bit words. */
+export function sha256Words(text: string): Uint32Array {
+  const data = encoder.encode(text)
   const padded = new Uint8Array((((data.length + 9 + 63) >> 6) << 6))
   padded.set(data)
   padded[data.length] = 0x80
@@ -35,5 +42,5 @@ export function sha256Hex(text: string): string {
     }
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh
   }
-  return Array.from(h, (x) => x.toString(16).padStart(8, '0')).join('')
+  return h
 }
