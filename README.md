@@ -1,6 +1,6 @@
 # John Antibot SDKs
 
-Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance.
+Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
 
 | Language | Install | Docs |
 |---|---|---|
@@ -19,6 +19,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `cloudflare` | Cloudflare challenge, Turnstile and JSD solves, as jobs on our side through your proxy. |
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
+| `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -191,6 +192,74 @@ res, err := ks.GeneratePayload(ctx, &kasada.PayloadInput{
 version, err := ks.Version(ctx, &kasada.VersionInput{Script: pjs, PageURL: pageURL})
 // version.Version is the x-kpsdk-v value for /fp.
 ```
+
+## Akamai
+
+You fetch the page and its Akamai scripts; we run them as a collected browser and return what your client posts, from the IP you name.
+
+```go
+ak, _ := akamai.New(akamai.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
+
+script, ok := akamai.ParseSensorScript(html, pageURL) // then fetch script.URL
+in := &akamai.SensorInput{
+    Script: body, PageURL: pageURL, ScriptURL: script.URL,
+    UserAgent: userAgent, IP: exitIP, AcceptLanguage: "en-US,en;q=0.9",
+    Abck: abck, Bmsz: bmsz, // the _abck and bm_sz cookies your jar holds now
+}
+res, err := ak.GenerateSensor(ctx, in)
+// POST {"sensor_data": res.Payload} to script.URL as text/plain;charset=UTF-8, with res.UserAgent and res.Headers.
+
+// While _abck does not contain ~0~, send the next one (three are enough):
+in.Context, in.Session = res.Context, res.Session
+in.Abck = newAbck
+res, err = ak.GenerateSensor(ctx, in)
+```
+
+| Call | Makes | Send it |
+|---|---|---|
+| `GenerateSensor` | `sensor_data` for `_abck` | `{"sensor_data": payload}` to the script URL, `text/plain;charset=UTF-8` |
+| `GenerateSBSD` | the SBSD body | `{"body": payload}` to the script URL without its query (keep `?t=`), `application/json` |
+| `GenerateTelemetry` | an `Akamai-BM-Telemetry` value (version 3 scripts) | as that header of the protected request, a new one each time |
+| `TelemetryParams` | the script's `get_params` path (free) | GET it, and pass the `j` of the answer to `GenerateTelemetry` |
+| `GeneratePixel` | the pixel's form body | to `res.PostURL`, `application/x-www-form-urlencoded` |
+
+- **Chains.** The first call of a page load sends `Script` (or `ScriptHash`, from `akamai.ScriptHash`, once the API has seen that body). Each later call sends the last result's `Context`. A new page load, and every SBSD block page, starts a new chain: leave `Context` empty.
+- **Keep `Script` set.** When the API no longer holds a script it answers `422 script_required`, which is free, and the client sends the call again with `Script` (beside `Context` when there is one). Without it you get `akamai.IsScriptRequired(err)`.
+- **Session.** Send a result's `Session` in the next call, also when it starts another chain (sensor, then SBSD): it keeps the same browser.
+- **SBSD.** `ParseSBSDScript` gives the `UUID` and the script URL. `O` is the `sbsd_o` cookie, else `bm_so`. A page load posts twice.
+- **Pixel.** `ParsePixel` gives `HTMLVar` and the script URL.
+- `UserAgent` is Chrome 157 or 158 on macOS (156 is deprecated: still served). Left empty, the service picks one and `res.UserAgent` says which; use it for every request of the session.
+- The page (`PageURL`) must be on a site approved for your key. `PageHTML` is optional: the script then reads the page it thinks it is on.
+
+### SEC-CPT
+
+A `428` challenge is a proof of work, computed in the SDK: no API call, no API key, no charge.
+
+```go
+ch, err := akamai.ParseSecChallenge(body) // the 428 body: JSON, or the HTML iframe form
+step, err := ch.Solve(ctx, secCpt)        // secCpt: the sec_cpt cookie of that reply
+// 1. wait step.WaitSeconds
+// 2. POST step.Payload to step.PostPath as text/plain;charset=UTF-8 (behavioral has none)
+// 3. when step.Sensors, post sensors for the script of the page at step.BrandingPath (a new chain, at most three)
+// 4. GET step.VerifyPath
+next, ok := ch.NextRound(reply) // a reply with a new token is another round: Solve next and post it without waiting
+// You are through when sec_cpt contains ~3~.
+```
+
+A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
+
+### Billing and errors
+
+Sensor, SBSD, telemetry and pixel calls are charged, and the price is returned when a call fails. `TelemetryParams` is free. A non-200 reply is an `*akamai.APIError` with `StatusCode` and `Message`.
+
+| Check | Meaning |
+|---|---|
+| `akamai.IsScriptRequired(err)` | The API does not hold the script you named (`422`). Free. Send `Script`. |
+| `IsInsufficientBalance` | The balance is below the price. |
+| `IsSiteNotApproved` | The site is not approved for your key. |
+| `IsRateLimited` | `429`: wait, then try again. |
+| `IsBadRequest` | The input was refused: a field, the user agent. |
+| `IsNotAvailable` | Akamai is not available on the API you call. |
 
 ## Account
 

@@ -1,6 +1,6 @@
 # John Antibot Rust SDK
 
-Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance.
+Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
 
 ```toml
 [dependencies]
@@ -16,6 +16,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `cloudflare` | Cloudflare challenge, Turnstile and JSD solves, as jobs through your proxy. |
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
+| `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -215,6 +216,68 @@ let res = ks.generate_payload(kasada::PayloadInput {
 let version = ks.version(kasada::VersionInput { script: pjs, page_url, ..Default::default() }).await?;
 // version.version is the x-kpsdk-v value for /fp.
 ```
+
+## Akamai
+
+Your client fetches the page and its Akamai scripts; we run them and return what your client posts, from the IP you name.
+
+```rust
+use john_antibot::akamai;
+
+let ak = akamai::Client::new(&key);
+let found = akamai::parse_sensor_script(&html, &page_url).ok_or("no sensor script")?; // then fetch found.url
+let mut input = akamai::SensorInput {
+    script: body,
+    page_url,
+    script_url: found.url,
+    user_agent: Some(user_agent),
+    ip: exit_ip,
+    accept_language: "en-US,en;q=0.9".into(),
+    abck, // the _abck and bm_sz cookies your jar holds now
+    bmsz,
+    ..Default::default()
+};
+let res = ak.generate_sensor(input.clone()).await?;
+// POST {"sensor_data": res.payload} to the script URL as text/plain;charset=UTF-8, with res.user_agent and res.headers.
+
+// While _abck does not contain ~0~, send the next one (three are enough):
+input.context = Some(res.context);
+input.session = Some(res.session);
+input.abck = new_abck;
+let res = ak.generate_sensor(input).await?;
+```
+
+| Method | Input | Send its `payload` |
+|---|---|---|
+| `generate_sensor` | `SensorInput` | `{"sensor_data": payload}` to the script URL, `text/plain;charset=UTF-8` |
+| `generate_sbsd` | `SbsdInput` (`uuid`: the `v` parameter; `o`: `sbsd_o`, else `bm_so`) | `{"body": payload}` to the script URL without its query (keep `?t=`), `application/json` |
+| `generate_telemetry` | `TelemetryInput` | as `Akamai-BM-Telemetry` of the protected request (version 3 scripts) |
+| `telemetry_params` | `TelemetryParamsInput` | GET the path it returns (free), and pass the `j` of the answer on |
+| `generate_pixel` | `PixelInput` (no chain) | to `post_url`, `application/x-www-form-urlencoded` |
+
+- The first call of a page load sends `script` (or `script_hash: Some(akamai::script_hash(&body))`, once the API has seen that body). Each later call sends the last result's `context`. A new page load, and every SBSD block page, starts a new chain.
+- Keep `script` set on later calls. When the API answers `422 script_required` (free) the client sends the call again with it; without it you get `err.is_script_required()`.
+- Send a result's `session` in the next call, also when it starts another chain.
+- `user_agent` is Chrome 157 or 158 on macOS. `None`: the result's `user_agent` says which was picked.
+
+Page parsing: `parse_sensor_script`, `parse_sbsd_script`, `parse_pixel` (each `(html, page_url)`) and `parse_pixel_script_var(script)`, all `Option`.
+
+### SEC-CPT
+
+A `428` challenge is a proof of work, computed in the SDK: no API call, no API key, no charge.
+
+```rust
+let challenge = akamai::parse_sec_challenge(&body)?; // the 428 body: JSON, or the HTML iframe form
+let step = challenge.solve(&sec_cpt)?;               // the sec_cpt cookie of that reply
+// 1. wait step.wait_seconds
+// 2. POST step.payload to step.post_path as text/plain;charset=UTF-8 (behavioral has none)
+// 3. when step.sensors, post sensors for the script of the page at step.branding_path (a new chain, at most three)
+// 4. GET step.verify_path
+let next = challenge.next_round(&reply); // a reply with a new token is another round: solve it and post without waiting
+// You are through when sec_cpt contains ~3~.
+```
+
+`solve` is CPU work: in async code run it with `tokio::task::spawn_blocking`. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
 
 ## Account
 

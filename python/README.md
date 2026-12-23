@@ -1,6 +1,6 @@
 # John Antibot Python SDK
 
-Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance.
+Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
 
 ```bash
 pip install "git+https://github.com/John-Antibot/sdk.git@v0.11.1#subdirectory=python"
@@ -14,6 +14,7 @@ Python 3.9+. One dependency, `httpx`. Typed.
 | `Cloudflare` | Challenge, JSD and Turnstile solves, as jobs on our side through your proxy. |
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
+| `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `api_key`, and optionally `endpoint` (default `https://antibot.johnavenue.com`), `timeout` (seconds per HTTP call) and `http_client` (your own `httpx.Client`). Each is a context manager. Software you distribute under an organization also passes `org_key` (sent as `x-org-key`) next to each user's own `api_key`.
@@ -192,6 +193,70 @@ version = ks.version(script=pjs, page_url=page_url)
 # version.version is the x-kpsdk-v value for /fp.
 ```
 
+## Akamai
+
+Your client fetches the page and its Akamai scripts; we run them and return what your client posts, from the IP you name.
+
+```python
+from john_antibot import Akamai
+from john_antibot.akamai import parse_sensor_script
+
+akamai = Akamai(api_key=os.environ["JOHNANTIBOT_API_KEY"])
+found = parse_sensor_script(html, page_url)  # then fetch found.url
+assert found, "no sensor script on the page"
+args = dict(
+    script=body, page_url=page_url, script_url=found.url,
+    user_agent=user_agent, ip=exit_ip, accept_language="en-US,en;q=0.9",
+    bmsz=bmsz,  # the bm_sz cookie
+)
+res = akamai.generate_sensor(**args, abck=abck)
+# POST {"sensor_data": res.payload} to found.url as text/plain;charset=UTF-8, with res.user_agent and res.headers.
+
+# While _abck does not contain ~0~, send the next one (three are enough):
+res = akamai.generate_sensor(**args, abck=new_abck, context=res.context, session=res.session)
+```
+
+| Call | Takes, beside the chain | Send its `payload` |
+|---|---|---|
+| `generate_sensor` | `ip`, `accept_language`, `abck`, `bmsz`, `version` | `{"sensor_data": payload}` to the script URL, `text/plain;charset=UTF-8` |
+| `generate_sbsd` | `ip`, `accept_language`, `uuid` (the `v` parameter), `o` (`sbsd_o`, else `bm_so`) | `{"body": payload}` to the script URL without its query (keep `?t=`), `application/json` |
+| `generate_telemetry` | `ip`, `accept_language`, `abck`, `bmsz`, `j`, `version` | as `Akamai-BM-Telemetry` of the protected request (version 3 scripts) |
+| `telemetry_params` | `accept_language` | GET the path it returns (free), and pass the `j` of the answer on |
+| `generate_pixel` | no chain: `script`, `html_var`, `script_url`, `page_url`, `ip`, `accept_language` | to `post_url`, `application/x-www-form-urlencoded` |
+
+The chain is `page_url`, `script_url` and `script`, `script_hash` or `context`, with `page_html`, `user_agent` (Chrome 157 or 158 on macOS; left out, the result's `user_agent` says which was picked) and `session`. A chained result has `payload`, `context`, `headers`, `session` and `user_agent`.
+
+- The first call of a page load sends `script` (or `script_hash=script_hash(body)`, from `john_antibot.akamai`, once the API has seen that body). Each later call sends the last result's `context`. A new page load, and every SBSD block page, starts a new chain.
+- Keep passing `script` on later calls. When the API answers `422 script_required` (free) the client sends the call again with it; without it you get `is_script_required(err)`.
+- Send a result's `session` in the next call, also when it starts another chain.
+
+| Helper (`john_antibot.akamai`) | |
+|---|---|
+| `parse_sensor_script(html, page_url)` | The sensor script: `.path`, `.url`, or `None`. |
+| `parse_sbsd_script(html, page_url)` | The SBSD script: `.path`, `.url`, `.uuid`, `.t`, or `None`. |
+| `parse_pixel(html, page_url)` | The pixel: `.html_var`, `.script_url`, `.post_url`, or `None`. |
+| `parse_pixel_script_var(script)` | The pixel script's value, or `None`. |
+| `script_hash(script)` | The SHA-256 the API takes as `script_hash`. |
+
+### SEC-CPT
+
+A `428` challenge is a proof of work, computed in the SDK: no API call, no API key, no charge.
+
+```python
+from john_antibot.akamai import parse_sec_challenge
+
+challenge = parse_sec_challenge(body)  # the 428 body: JSON, or the HTML iframe form
+step = challenge.solve(sec_cpt)        # sec_cpt: the cookie of that reply
+# 1. wait step.wait_seconds
+# 2. POST step.payload to step.post_path as text/plain;charset=UTF-8 (behavioral has none)
+# 3. when step.sensors, post sensors for the script of the page at step.branding_path (a new chain, at most three)
+# 4. GET step.verify_path
+nxt = challenge.next_round(reply)  # a reply with a new token is another round: solve it and post without waiting
+# You are through when sec_cpt contains ~3~.
+```
+
+In asyncio, `await asyncio.to_thread(challenge.solve, sec_cpt)`. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -216,7 +281,7 @@ A key that is not metered has no account: `balance.metered` is `False` and `bala
 | `TimeoutError` | `max_wait` passed. The job runs on: `job(id)` reads it. |
 | `httpx.HTTPError` | The network, or `timeout` of one HTTP call. |
 
-Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`) is imported from `john_antibot` and takes the exception.
+Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`, `is_script_required`) is imported from `john_antibot` and takes the exception.
 
 ## Async
 
@@ -231,7 +296,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
+`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
 
 ## Examples
 
