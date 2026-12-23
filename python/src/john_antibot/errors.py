@@ -65,6 +65,11 @@ def is_bad_request(err: BaseException) -> bool:
     return _status(err, 400)
 
 
+def is_script_required(err: BaseException) -> bool:
+    """Akamai: 422 script_required, the API does not hold the script the call named. Free. A call with ``script`` is sent again."""
+    return isinstance(err, ApiError) and err.status == 422 and "script_required" in err.message
+
+
 def is_bad_key(err: BaseException) -> bool:
     """HTTP 401: the key is missing, unknown or revoked, or its account is disabled."""
     return _status(err, 401)
