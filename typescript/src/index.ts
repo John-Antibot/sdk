@@ -12,6 +12,7 @@ export {
   isDeclined,
   isNoChallenge,
   isRotatingProxy,
+  isScriptRequired,
 } from './http.ts'
 export type { ClientOptions, CallOptions, Job, JobState, JobOptions } from './http.ts'
 export * from './datadome.ts'
@@ -20,4 +21,7 @@ export type { Exit, ExitGetter, GetReply } from './exit.ts'
 export * from './cloudflare.ts'
 export * from './recaptcha.ts'
 export * from './kasada.ts'
+export * from './akamai.ts'
+export { SecChallenge, parseSecChallenge } from './sec-cpt.ts'
+export type { SecChallengeFields, SecCptStep } from './sec-cpt.ts'
 export * from './account.ts'

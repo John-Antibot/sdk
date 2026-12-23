@@ -1,7 +1,8 @@
-"""Python client for the John Antibot DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance."""
+"""Python client for the John Antibot DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance."""
 
 from ._http import DEFAULT_ENDPOINT
 from .account import Account, AsyncAccount
+from .akamai import Akamai, AsyncAkamai
 from .cloudflare import AsyncCloudflare, Cloudflare
 from .datadome import AsyncDataDome, DataDome
 from .recaptcha import AsyncRecaptcha, Recaptcha
@@ -19,16 +20,19 @@ from .errors import (
     is_puzzle_unsupported,
     is_rate_limited,
     is_rotating_proxy,
+    is_script_required,
     is_site_not_approved,
 )
 
-__version__ = "0.11.1"
+__version__ = "0.12.0"
 
 __all__ = [
     "DEFAULT_ENDPOINT",
     "Account",
+    "Akamai",
     "ApiError",
     "AsyncAccount",
+    "AsyncAkamai",
     "AsyncCloudflare",
     "AsyncDataDome",
     "AsyncRecaptcha",
@@ -48,5 +52,6 @@ __all__ = [
     "is_puzzle_unsupported",
     "is_rate_limited",
     "is_rotating_proxy",
+    "is_script_required",
     "is_site_not_approved",
 ]

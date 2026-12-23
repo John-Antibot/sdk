@@ -62,6 +62,8 @@ export const isInsufficientBalance = (err: unknown): boolean => api(err, 402)
 export const isSiteNotApproved = (err: unknown): boolean => api(err, 403)
 /** `400`: the input was refused. */
 export const isBadRequest = (err: unknown): boolean => api(err, 400)
+/** Akamai: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
+export const isScriptRequired = (err: unknown): boolean => api(err, 422) && err.message.includes('script_required')
 /** `401`: the key is missing, unknown or revoked, or its account is disabled. */
 export const isBadKey = (err: unknown): boolean => api(err, 401)
 /** A job the site turned down: send another. */

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 — 2026-12-22
+
+### Added
+
+- **Akamai** (Go, TypeScript, Python, Rust): `sensor`, `sbsd`, `telemetry`, `telemetry-params` and `pixel`, with `script` /
+  `scriptHash` / `context` chaining and one resend on `422 script_required`.
+- **SEC-CPT** (HTTP 428) solved in the SDK: both challenge forms and follow-up rounds, with bounds on the work.
+- Parsers for the Akamai sensor script, SBSD script and pixel references.
+
 ## 0.11.1 — 2026-12-10
 
 ### Changed

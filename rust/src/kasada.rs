@@ -135,7 +135,7 @@ fn cd_answers(first: &str, difficulty: u32, rounds: u32) -> Vec<u32> {
 }
 
 /// Random bytes without a dependency: std's per-process random hasher keys, mixed with the clock.
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(

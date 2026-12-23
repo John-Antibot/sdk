@@ -1,0 +1,464 @@
+{
+ "chrome": {
+  "cookie": "A1B2C3D4E5F60718293A4B5C6D7E8F90~1~YAAQtest~-1",
+  "token": "TESTTOKEN",
+  "timestamp": 1713283747,
+  "nonce": "ebccdb479fcb92636fbc",
+  "difficulty": 3000,
+  "answers": [
+   "0.9dcf6d051a2fb8",
+   "0.ed2efc726e0798",
+   "0.3d13d678e3c01",
+   "0.8f9037bbaf9798",
+   "0.1173588bb17838",
+   "0.7a52dbf1422d9",
+   "0.d322832d26a56",
+   "0.bfcc3bdadad9a",
+   "0.63aa78bbb2a98",
+   "0.9a9e9ababa95f"
+  ]
+ },
+ "hits": [
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3000,
+   "answer": "0.9dcf6d051a2fb8",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3001,
+   "answer": "0.ed2efc726e0798",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3002,
+   "answer": "0.3d13d678e3c01",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3003,
+   "answer": "0.8f9037bbaf9798",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3004,
+   "answer": "0.1173588bb17838",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3005,
+   "answer": "0.7a52dbf1422d9",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3006,
+   "answer": "0.d322832d26a56",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3007,
+   "answer": "0.bfcc3bdadad9a",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3008,
+   "answer": "0.63aa78bbb2a98",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3009,
+   "answer": "0.9a9e9ababa95f",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3001,
+   "answer": "0.9dcf6d051a2fb8",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3002,
+   "answer": "0.ed2efc726e0798",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3003,
+   "answer": "0.3d13d678e3c01",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747ebccdb479fcb92636fbc",
+   "d": 3004,
+   "answer": "0.8f9037bbaf9798",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n7",
+   "d": 7,
+   "answer": "0.607d0f5d324d88",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n7",
+   "d": 7,
+   "answer": "0.9bbe48857d92c",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n255",
+   "d": 255,
+   "answer": "0.f1df6053825c08",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n255",
+   "d": 255,
+   "answer": "0.b20f0c362521a8",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n256",
+   "d": 256,
+   "answer": "0.62214fb8537d3",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n256",
+   "d": 256,
+   "answer": "0.eb79a644f8d968",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n15000",
+   "d": 15000,
+   "answer": "0.8f2a3afa410ae",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n15000",
+   "d": 15000,
+   "answer": "0.6a004031ec6c38",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n65537",
+   "d": 65537,
+   "answer": "0.642a610907a1c",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n65537",
+   "d": 65537,
+   "answer": "0.2713034c1cedc",
+   "hit": false
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n299999",
+   "d": 299999,
+   "answer": "0.603fe0d8b4b698",
+   "hit": true
+  },
+  {
+   "prefix": "A1B2C3D4E5F60718293A4B5C6D7E8F901713283747n299999",
+   "d": 299999,
+   "answer": "0.8d230f1d555f58",
+   "hit": false
+  }
+ ],
+ "payload": {
+  "token": "TESTTOKEN",
+  "answers": [
+   "0.9dcf6d051a2fb8",
+   "0.ed2efc726e0798"
+  ],
+  "want": "{\"token\": \"TESTTOKEN\", \"answers\": [\"0.9dcf6d051a2fb8\",\"0.ed2efc726e0798\"]}"
+ },
+ "bounds": [
+  {
+   "difficulty": 15000,
+   "count": 0,
+   "answers": 10
+  },
+  {
+   "difficulty": 15000,
+   "count": -1,
+   "answers": 10
+  },
+  {
+   "difficulty": 15000,
+   "count": 1,
+   "answers": 1
+  },
+  {
+   "difficulty": 300000,
+   "count": 0,
+   "answers": 10
+  },
+  {
+   "difficulty": 300001,
+   "count": 0,
+   "answers": 0
+  },
+  {
+   "difficulty": 3000000,
+   "count": 1,
+   "answers": 1
+  },
+  {
+   "difficulty": 3000001,
+   "count": 1,
+   "answers": 0
+  },
+  {
+   "difficulty": 93750,
+   "count": 32,
+   "answers": 32
+  },
+  {
+   "difficulty": 93751,
+   "count": 32,
+   "answers": 0
+  },
+  {
+   "difficulty": 10,
+   "count": 33,
+   "answers": 0
+  },
+  {
+   "difficulty": 0,
+   "count": 0,
+   "answers": 0
+  },
+  {
+   "difficulty": -5,
+   "count": 1,
+   "answers": 0
+  },
+  {
+   "difficulty": 1099511627776,
+   "count": 1,
+   "answers": 0
+  }
+ ],
+ "badCookies": [
+  "",
+  "no-tilde",
+  "~1~x"
+ ],
+ "challenges": [
+  {
+   "name": "crypto json",
+   "body": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "provider": "crypto",
+   "token": "TESTTOKEN",
+   "difficulty": 3000,
+   "count": 0,
+   "waitSeconds": 30,
+   "brandingPath": "/_sec/cp_challenge/crypto_message-4-3.htm",
+   "postPath": "/_sec/verify?provider=crypto",
+   "verifyPath": "/_sec/cp_challenge/verify",
+   "sensors": false,
+   "answers": 10
+  },
+  {
+   "name": "html iframe",
+   "body": "<html><body><iframe id=\"sec-cpt-if\" provider=\"crypto\" class=\"crypto\" challenge=\"eyJ0b2tlbiI6IlRFU1RUT0tFTiIsInRpbWVzdGFtcCI6MTcxMzI4Mzc0Nywibm9uY2UiOiJlYmNjZGI0NzlmY2I5MjYzNmZiYyIsImRpZmZpY3VsdHkiOjMwMDAsInRpbWVvdXQiOjEwMDAsImNwdSI6ZmFsc2V9\" data-key=\"\" data-duration=5 src=\"/_sec/cp_challenge/ak-challenge-4-3.htm\"></iframe></body></html>",
+   "provider": "crypto",
+   "token": "TESTTOKEN",
+   "difficulty": 3000,
+   "count": 0,
+   "waitSeconds": 5,
+   "brandingPath": "/_sec/cp_challenge/ak-challenge-4-3.htm",
+   "postPath": "/_sec/verify?provider=crypto",
+   "verifyPath": "/_sec/cp_challenge/verify",
+   "sensors": false,
+   "answers": 10
+  },
+  {
+   "name": "adaptive json",
+   "body": "{\"sec-cp-challenge\":\"true\",\"provider\":\"adaptive\",\"chlg_duration\":30,\"branding_cust_url\":\"/challenge-assets/v7/captcha.html\",\"token\":\"tok\",\"timestamp\":1772786267,\"nonce\":\"0f7c\",\"difficulty\":15000,\"count\":1,\"timeout\":1000,\"verify_url\":\"dyn/verify\"}",
+   "provider": "adaptive",
+   "token": "tok",
+   "difficulty": 15000,
+   "count": 1,
+   "waitSeconds": 30,
+   "brandingPath": "/challenge-assets/v7/captcha.html",
+   "postPath": "/_sec/verify?provider=adaptive",
+   "verifyPath": "/_sec/cp_challenge/verify",
+   "sensors": true,
+   "answers": 1
+  },
+  {
+   "name": "behavioral json",
+   "body": "{\"sec-cp-challenge\":\"true\",\"provider\":\"behavioral\",\"branding_cust_url\":\"/challenge.html\",\"verify_url\":\"fwrjQWEM/6OcbaAS/TQ\"}",
+   "provider": "behavioral",
+   "token": "",
+   "difficulty": 0,
+   "count": 0,
+   "waitSeconds": 0,
+   "brandingPath": "/challenge.html",
+   "postPath": "",
+   "verifyPath": "/fwrjQWEM/6OcbaAS/TQ",
+   "sensors": true,
+   "answers": 0
+  }
+ ],
+ "notChallenges": [
+  "",
+  "{}",
+  "{\"success\":true}",
+  "{\"t\":\"1\"}",
+  "<html><body>no challenge</body></html>",
+  "<iframe challenge=\"!!!\"></iframe>",
+  "[1]"
+ ],
+ "rounds": [
+  {
+   "name": "a new token is another round",
+   "first": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "reply": "{\"token\":\"T2\",\"timestamp\":1713283747,\"nonce\":\"n2\",\"difficulty\":2000,\"count\":1}",
+   "next": {
+    "token": "T2",
+    "provider": "crypto",
+    "waitSeconds": 0,
+    "postPath": "/_sec/verify?provider=crypto",
+    "answers": 1
+   }
+  },
+  {
+   "name": "it keeps the provider",
+   "first": "{\"sec-cp-challenge\":\"true\",\"provider\":\"adaptive\",\"chlg_duration\":30,\"branding_cust_url\":\"/challenge-assets/v7/captcha.html\",\"token\":\"tok\",\"timestamp\":1772786267,\"nonce\":\"0f7c\",\"difficulty\":15000,\"count\":1,\"timeout\":1000,\"verify_url\":\"dyn/verify\"}",
+   "reply": "{\"token\":\"T2\",\"timestamp\":1713283747,\"nonce\":\"n2\",\"difficulty\":2000,\"count\":1}",
+   "next": {
+    "token": "T2",
+    "provider": "adaptive",
+    "waitSeconds": 0,
+    "postPath": "/_sec/verify?provider=adaptive",
+    "answers": 1
+   }
+  },
+  {
+   "name": "success ends it",
+   "first": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "reply": "{\"success\":true}",
+   "next": null
+  },
+  {
+   "name": "the same token is no new round",
+   "first": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "reply": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "next": null
+  },
+  {
+   "name": "not JSON",
+   "first": "{\"sec-cp-challenge\":\"true\",\"provider\":\"crypto\",\"branding_url_content\":\"/_sec/cp_challenge/crypto_message-4-3.htm\",\"chlg_duration\":30,\"token\":\"TESTTOKEN\",\"timestamp\":1713283747,\"nonce\":\"ebccdb479fcb92636fbc\",\"difficulty\":3000,\"timeout\":1000,\"cpu\":false}",
+   "reply": "OK",
+   "next": null
+  }
+ ],
+ "pages": [
+  {
+   "name": "sensor, sbsd and pixel",
+   "pageUrl": "https://www.example.com/shop/item?id=1",
+   "html": "<html><head>\n<script src=\"/static/js/vendor/bundle/app.min.js\"></script>\n<script src=\"/a/b/c\"></script>\n<SCRIPT type=\"text/javascript\" defer src=\"/Xy1/2/z/Qq/Deferred/Candidate\"></SCRIPT>\n<script>bazadebezolkohpepadr=\"423922947\"</script>\n<script type=\"text/javascript\" src=\"/aB3/4/n/QwE/rTy9/UiOp/AsDf\"></script>\n<script src=\"/aB3/4/n/QwE/Sbsd1?v=9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb&amp;t=332094018\"></script>\n<script src='https://www.example.com/akam/13/19448c90' defer></script>\n</head></html>",
+   "sensor": {
+    "path": "/aB3/4/n/QwE/rTy9/UiOp/AsDf",
+    "url": "https://www.example.com/aB3/4/n/QwE/rTy9/UiOp/AsDf"
+   },
+   "sbsd": {
+    "path": "/aB3/4/n/QwE/Sbsd1",
+    "url": "https://www.example.com/aB3/4/n/QwE/Sbsd1?v=9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb&t=332094018",
+    "uuid": "9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb",
+    "t": "332094018"
+   },
+   "pixel": {
+    "htmlVar": "423922947",
+    "scriptUrl": "https://www.example.com/akam/13/19448c90",
+    "postUrl": "https://www.example.com/akam/13/pixel_19448c90"
+   }
+  },
+  {
+   "name": "only deferred tags: the last one; a passive sbsd; a relative src",
+   "pageUrl": "https://www.example.com/shop/item?id=1",
+   "html": "<script defer src=\"/one/two/three/four\"></script><script defer src=\"five/six/seven/eight\"></script><script async src=\"/p/q?v=9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb\"></script>",
+   "sensor": {
+    "path": "/shop/five/six/seven/eight",
+    "url": "https://www.example.com/shop/five/six/seven/eight"
+   },
+   "sbsd": {
+    "path": "/p/q",
+    "url": "https://www.example.com/p/q?v=9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb",
+    "uuid": "9bcbd6eb-4326-b3ec-2352-9e3fd29c17cb",
+    "t": ""
+   },
+   "pixel": null
+  },
+  {
+   "name": "nothing of Akamai",
+   "pageUrl": "https://www.example.com/shop/item?id=1",
+   "html": "<script src=\"/assets/js/main/app.js\"></script><script src=\"/a/b/c/d?v=9BCBD6EB-4326-B3EC-2352-9E3FD29C17CB.js\"></script><script>var x = 1</script><scripts src=\"/q/w/e/r/t\"></scripts>",
+   "sensor": {
+    "path": "/a/b/c/d?v=9BCBD6EB-4326-B3EC-2352-9E3FD29C17CB.js",
+    "url": "https://www.example.com/a/b/c/d?v=9BCBD6EB-4326-B3EC-2352-9E3FD29C17CB.js"
+   },
+   "sbsd": null,
+   "pixel": null
+  },
+  {
+   "name": "no scripts",
+   "pageUrl": "https://www.example.com/shop/item?id=1",
+   "html": "<html><body>bazadebezolkohpepadr=\"5\" but no pixel tag</body></html>",
+   "sensor": null,
+   "sbsd": null,
+   "pixel": null
+  }
+ ],
+ "pixelScripts": [
+  {
+   "name": "hex escapes",
+   "script": "(function(){var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];var g=_[2];})()",
+   "want": "60f5d9"
+  },
+  {
+   "name": "an escaped quote and a comma",
+   "script": "var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];g=_[1]",
+   "want": "a\"b,c"
+  },
+  {
+   "name": "the first",
+   "script": "var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];x.g=_[0]",
+   "want": "push"
+  },
+  {
+   "name": "an empty value",
+   "script": "var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];g=_[3]",
+   "want": null
+  },
+  {
+   "name": "past the end",
+   "script": "var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];g=_[9]",
+   "want": null
+  },
+  {
+   "name": "no index",
+   "script": "var _=[\"\\x70\\x75\\x73\\x68\",\"a\\\"b,c\", \"\\x36\\x30\\x66\\x35\\x64\\x39\",\"\"];gg=_[1]",
+   "want": null
+  },
+  {
+   "name": "no array",
+   "script": "g=_[1]",
+   "want": null
+  }
+ ]
+}

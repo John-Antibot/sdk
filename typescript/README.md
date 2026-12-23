@@ -1,9 +1,9 @@
 # John Antibot TypeScript SDK
 
-TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA and Kasada APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
+TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.11.1/john-antibot-sdk-0.11.1.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.12.0/john-antibot-sdk-0.12.0.tgz
 ```
 
 | Class | |
@@ -12,9 +12,10 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.11.1/john-a
 | `Cloudflare` | Cloudflare challenge, JSD and Turnstile solves, as jobs on our side through your proxy. |
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
+| `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Account` | The balance of your key's account. |
 
-Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome and Kasada 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
+Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada and Akamai 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
 
 ## DataDome
 
@@ -181,6 +182,62 @@ const version = await kasada.version({ script: pjs, pageUrl })
 // version.version is the x-kpsdk-v value for /fp.
 ```
 
+## Akamai
+
+Your client fetches the page and its Akamai scripts; we run them and return what your client posts, from the IP you name.
+
+```ts
+import { Akamai, parseSensorScript } from '@john-antibot/sdk'
+
+const akamai = new Akamai({ apiKey: process.env.JOHNANTIBOT_API_KEY })
+const found = parseSensorScript(html, pageUrl)! // then fetch found.url
+const input = {
+  script: body, pageUrl, scriptUrl: found.url,
+  userAgent, ip: exitIp, acceptLanguage: 'en-US,en;q=0.9',
+  abck, bmsz, // the _abck and bm_sz cookies your jar holds now
+}
+let res = await akamai.generateSensor(input)
+// POST {"sensor_data": res.payload} to found.url as text/plain;charset=UTF-8, with res.userAgent and res.headers.
+
+// While _abck does not contain ~0~, send the next one (three are enough):
+res = await akamai.generateSensor({ ...input, abck: newAbck, context: res.context, session: res.session })
+```
+
+| Call | Takes, beside the chain | Send its `payload` |
+|---|---|---|
+| `generateSensor` | `ip`, `acceptLanguage`, `abck`, `bmsz`, `version?` | `{"sensor_data": payload}` to the script URL, `text/plain;charset=UTF-8` |
+| `generateSbsd` | `ip`, `acceptLanguage`, `uuid` (the `v` parameter), `o` (`sbsd_o`, else `bm_so`) | `{"body": payload}` to the script URL without its query (keep `?t=`), `application/json` |
+| `generateTelemetry` | `ip`, `acceptLanguage`, `abck`, `bmsz`, `j?`, `version?` | as `Akamai-BM-Telemetry` of the protected request (version 3 scripts) |
+| `telemetryParams` | `acceptLanguage?` | GET the path it returns (free), and pass the `j` of the answer on |
+| `generatePixel` | no chain: `script`, `htmlVar`, `scriptUrl`, `pageUrl`, `ip`, `acceptLanguage` | to `postUrl`, `application/x-www-form-urlencoded` |
+
+The chain is `pageUrl`, `scriptUrl` and `script`, `scriptHash` or `context`, with `pageHtml?`, `userAgent?` (Chrome 157 or 158 on macOS; left out, the result's `userAgent` says which was picked) and `session?`.
+
+- The first call of a page load sends `script` (or `scriptHash(script)` as `scriptHash`, once the API has seen that body). Each later call sends the last result's `context`. A new page load, and every SBSD block page, starts a new chain.
+- Keep `script` set on later calls. When the API answers `422 script_required` (free) the client sends the call again with it; without it you get `isScriptRequired(err)`.
+- Send a result's `session` in the next call, also when it starts another chain.
+
+Page parsing: `parseSensorScript`, `parseSbsdScript`, `parsePixel` (each `(html, pageUrl)`) and `parsePixelScriptVar(script)`; `undefined` when the page has none.
+
+### SEC-CPT
+
+A `428` challenge is a proof of work, computed in the SDK: no API call, no API key, no charge.
+
+```ts
+import { parseSecChallenge } from '@john-antibot/sdk'
+
+const challenge = parseSecChallenge(body) // the 428 body: JSON, or the HTML iframe form
+const step = await challenge.solve(secCpt, { signal }) // secCpt: the sec_cpt cookie of that reply
+// 1. wait step.waitSeconds
+// 2. POST step.payload to step.postPath as text/plain;charset=UTF-8 (behavioral has none)
+const next = challenge.nextRound(reply) // the POST's reply: a new token is another round, so solve it and post without waiting
+// 3. when step.sensors, post sensors for the script of the page at step.brandingPath (a new chain, at most three)
+// 4. GET step.verifyPath (a new token in this reply is another round too)
+// You are through when sec_cpt contains ~3~.
+```
+
+`solve` gives the event loop a turn as it works. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -232,10 +289,15 @@ new Kasada(options)
   .generatePayload(input) / .version(input) → payload/version results
   .solveV3(input) / .solveV3Enterprise(input) → { token, expiresAt, userAgent, acceptLanguage, secUa?, secUaMobile?, secUaPlatform?, headers }
   .submitV3(input) / .submitV3Enterprise(input) → Job; .job(id, options?); .wait(job, options?)
+new Akamai(options)
+  .generateSensor(input) / .generateSbsd(input) / .generateTelemetry(input) / .telemetryParams(input) → { payload, context, headers, session, userAgent }
+  .generatePixel(input) → { payload, postUrl, headers, session, userAgent }
+parseSecChallenge(body) → SecChallenge { solve(secCpt, { signal? }), nextRound(reply) }
+parseSensorScript / parseSbsdScript / parsePixel (html, pageUrl); parsePixelScriptVar(script); scriptHash(script)
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
 ApiError { status, message, hardblock }; JobError { id, state, message, retry }
 isHardblock, isPuzzleUnsupported, isRateLimited, isDeclined, isRotatingProxy, isNoChallenge,
-isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey (err) → boolean
+isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey, isScriptRequired (err) → boolean
 ```
 
 ## Development
