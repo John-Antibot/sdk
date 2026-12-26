@@ -328,7 +328,7 @@ let form = am
         fields: vec![
             amazon::Field {
                 id: "ap_email_login".into(),
-                length: 18,
+                length: 15,
                 checksum: Some("377172C9".into()),
                 ..Default::default()
             },
