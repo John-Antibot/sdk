@@ -8,6 +8,7 @@ import {
   isInsufficientBalance,
   isRateLimited,
   isScriptRequired,
+  isScriptUnsupported,
   isSiteNotApproved,
   scriptHash,
   type AmazonMetadataInput,
@@ -76,6 +77,24 @@ test('waf sends the challenge and decodes the body to post', async () => {
   assert.equal(out.path, 'mp_verify')
   assert.equal(out.waitMs, 900)
   assert.deepEqual(out.headers, { dpr: '2' })
+})
+
+test('rxc sends the page and reads where to go', async () => {
+  const reply = { body: { url: 'https://www.example.com/next?__rxc=a', waitMs: 300, session: 'acct-17' } }
+  const srv = await stub(reply)
+  const amazon = new Amazon({ endpoint: srv.url })
+  const out = await amazon.rxc({ session: 'acct-17', userAgent: 'UA', pageUrl: 'https://www.example.com/nojavascript', script: 'rx' })
+  assert.equal(srv.seen[0].path, '/v1/amazon/rxc')
+  assert.deepEqual(keys(srv.seen[0].body), ['pageUrl', 'script', 'session', 'userAgent'])
+  assert.deepEqual(out, reply.body)
+  await assert.rejects(amazon.rxc({ pageUrl: '', script: 'rx' }))
+  await assert.rejects(amazon.rxc({ pageUrl: 'https://e/' }))
+  assert.equal(srv.seen.length, 1)
+  const changed = await stub({ status: 422, body: { error: 'script_unsupported' } })
+  const err = await new Amazon({ endpoint: changed.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }).catch((e) => e)
+  assert.ok(isScriptUnsupported(err) && !isScriptRequired(err))
+  const empty = await stub({ body: {} })
+  await assert.rejects(new Amazon({ endpoint: empty.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }), /without a url/)
 })
 
 const named = (body: object) => keys(body).filter((k) => k === 'script' || k === 'scriptHash').join('+')

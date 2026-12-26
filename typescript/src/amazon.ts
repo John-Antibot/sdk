@@ -1,5 +1,5 @@
-// Amazon sign-in: the two parts that need John Antibot's compute, the sign-in form's metadata1 and the answer to the AWS WAF
-// challenge. Your client makes every request to Amazon and reads its pages; the password, the 2FA key and the email are never sent
+// Amazon sign-in: the parts that need John Antibot's compute, the answers to Amazon's two browser checks (RXC, and AWS WAF's
+// challenge) and the sign-in form's metadata1. Your client makes every request to Amazon and reads its pages; the password, the 2FA key and the email are never sent
 // to the API.
 import { Transport, isScriptRequired, type CallOptions, type ClientOptions } from './http.ts'
 import { sha256Hex } from './sha256.ts'
@@ -98,7 +98,25 @@ export interface AmazonWafResult extends AmazonReply {
   body: Uint8Array<ArrayBuffer>
 }
 
-/** Amazon's sign-in: your client fetches and posts; this makes `metadata1` and the WAF answer. */
+export interface AmazonRxcInput extends CallOptions {
+  session?: string
+  userAgent?: string
+  /** The URL of the check's page, with its `__rx_crp`, `__rx_csd` and `__rx_cbl`. */
+  pageUrl: string
+  /** The page's inline scripts. Keep it set: it is sent once, then only its hash. */
+  script?: string
+  scriptHash?: string
+}
+
+export interface AmazonRxcResult {
+  /** Where to go, with the check's page as Referer. */
+  url: string
+  /** How long after you loaded the check's page to go there. */
+  waitMs: number
+  session: string
+}
+
+/** Amazon's sign-in: your client fetches and posts; this makes the answers to its browser checks and `metadata1`. */
 export class Amazon {
   readonly #http: Transport
   /** The hashes of the scripts the API has taken. A script changes a few times a day at most. */
@@ -110,6 +128,15 @@ export class Amazon {
 
   get endpoint(): string {
     return this.#http.endpoint
+  }
+
+  /** The URL that passes Amazon's own browser check. */
+  async rxc(input: AmazonRxcInput): Promise<AmazonRxcResult> {
+    const { script, scriptHash, signal, ...rest } = input ?? ({} as never)
+    if (!rest.pageUrl || (!script && !scriptHash)) throw new Error('amazon: rxc needs pageUrl and script or scriptHash')
+    const out = await this.#send<AmazonRxcResult>('rxc', rest, script, scriptHash, signal)
+    if (!out.url) throw new Error('amazon: the API answered without a url')
+    return out
   }
 
   /** The `metadata1` of one post of a sign-in form. */

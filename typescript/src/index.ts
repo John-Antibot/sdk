@@ -14,6 +14,7 @@ export {
   isRotatingProxy,
   isScriptRequired,
   isChallengeUnsupported,
+  isScriptUnsupported,
 } from './http.ts'
 export type { ClientOptions, CallOptions, Job, JobState, JobOptions } from './http.ts'
 export * from './datadome.ts'
