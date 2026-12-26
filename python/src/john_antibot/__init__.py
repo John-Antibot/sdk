@@ -26,7 +26,7 @@ from .errors import (
     is_site_not_approved,
 )
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 
 __all__ = [
     "DEFAULT_ENDPOINT",

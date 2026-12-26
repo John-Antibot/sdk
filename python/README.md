@@ -3,7 +3,7 @@
 Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
 
 ```bash
-pip install "git+https://github.com/John-Antibot/sdk.git@v0.12.0#subdirectory=python"
+pip install "git+https://github.com/John-Antibot/sdk.git@v0.13.0#subdirectory=python"
 ```
 
 Python 3.9+. One dependency, `httpx`. Typed.

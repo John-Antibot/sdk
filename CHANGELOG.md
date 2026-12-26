@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 — unreleased
+
+### Added
+
+- **Amazon** (Go, TypeScript, Python, Rust): `waf`, the answer to the AWS WAF challenge, and `metadata`, the `metadata1` of a sign-in
+  form. A script is sent once, then its hash, with one resend on `422 script_required`. `422 challenge_unsupported` has its own check.
+
 ## 0.12.0 — 2026-12-22
 
 ### Added
