@@ -1,8 +1,9 @@
-"""Python client for the John Antibot DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance."""
+"""Python client for the John Antibot DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance."""
 
 from ._http import DEFAULT_ENDPOINT
 from .account import Account, AsyncAccount
 from .akamai import Akamai, AsyncAkamai
+from .amazon import Amazon, AsyncAmazon
 from .cloudflare import AsyncCloudflare, Cloudflare
 from .datadome import AsyncDataDome, DataDome
 from .recaptcha import AsyncRecaptcha, Recaptcha
@@ -13,6 +14,7 @@ from .errors import (
     JohnAntibotError,
     is_bad_key,
     is_bad_request,
+    is_challenge_unsupported,
     is_declined,
     is_hardblock,
     is_insufficient_balance,
@@ -30,9 +32,11 @@ __all__ = [
     "DEFAULT_ENDPOINT",
     "Account",
     "Akamai",
+    "Amazon",
     "ApiError",
     "AsyncAccount",
     "AsyncAkamai",
+    "AsyncAmazon",
     "AsyncCloudflare",
     "AsyncDataDome",
     "AsyncRecaptcha",
@@ -45,6 +49,7 @@ __all__ = [
     "Kasada",
     "is_bad_key",
     "is_bad_request",
+    "is_challenge_unsupported",
     "is_declined",
     "is_hardblock",
     "is_insufficient_balance",
