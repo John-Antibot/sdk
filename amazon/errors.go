@@ -37,6 +37,10 @@ func unprocessable(err error, code string) bool {
 // with Script set is sent again by the client, so this is left only for calls without it.
 func IsScriptRequired(err error) bool { return unprocessable(err, "script_required") }
 
-// IsChallengeUnsupported reports 422 challenge_unsupported: AWS WAF asked for a kind of challenge the API does not answer. It
-// is not charged.
+// IsScriptUnsupported reports 422 script_unsupported: the API cannot read the script, which Amazon has changed. It is not
+// charged. Do not send it again.
+func IsScriptUnsupported(err error) bool { return unprocessable(err, "script_unsupported") }
+
+// IsChallengeUnsupported reports 422 challenge_unsupported: Amazon asked for a kind of challenge the API does not answer. It is
+// not charged.
 func IsChallengeUnsupported(err error) bool { return unprocessable(err, "challenge_unsupported") }

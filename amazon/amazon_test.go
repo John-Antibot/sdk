@@ -136,6 +136,35 @@ func TestWAF(t *testing.T) {
 	}
 }
 
+func TestRXC(t *testing.T) {
+	ctx := context.Background()
+	client, calls := stub(t, reply{200, `{"url":"https://www.example.com/next?__rxc=a","waitMs":300,"session":"acct-17"}`})
+	out, err := client.RXC(ctx, RXCInput{Session: "acct-17", UserAgent: "UA", PageURL: "https://www.example.com/nojavascript", Script: "rx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := (*calls)[0]
+	if want := []string{"pageUrl", "script", "session", "userAgent"}; got.path != "/v1/amazon/rxc" || !reflect.DeepEqual(keys(got.body), want) {
+		t.Fatalf("call = %s %v", got.path, keys(got.body))
+	}
+	if *out != (RXCResult{URL: "https://www.example.com/next?__rxc=a", WaitMs: 300, Session: "acct-17"}) {
+		t.Fatalf("result = %+v", out)
+	}
+	for _, in := range []RXCInput{{Script: "rx"}, {PageURL: "https://e/"}} {
+		if _, err := client.RXC(ctx, in); err == nil || len(*calls) != 1 {
+			t.Fatalf("rxc %+v passed", in)
+		}
+	}
+	client, _ = stub(t, reply{422, `{"error":"script_unsupported"}`})
+	if _, err := client.RXC(ctx, RXCInput{PageURL: "https://e/", Script: "rx"}); !IsScriptUnsupported(err) || IsScriptRequired(err) {
+		t.Fatalf("err = %v", err)
+	}
+	client, _ = stub(t, reply{200, `{}`})
+	if _, err := client.RXC(ctx, RXCInput{PageURL: "https://e/", Script: "rx"}); err == nil {
+		t.Fatal("an empty answer passed")
+	}
+}
+
 // named lists how each call named its script.
 func named(calls []seen) (out []string) {
 	for _, c := range calls {

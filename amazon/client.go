@@ -1,5 +1,5 @@
-// Package amazon is a client for the John Antibot Amazon API: the two parts of an Amazon sign-in that need its compute, the
-// metadata1 of a sign-in form and the answer to the AWS WAF challenge.
+// Package amazon is a client for the John Antibot Amazon API: the parts of an Amazon sign-in that need its compute, the answers to
+// Amazon's two browser checks (RXC, and AWS WAF's challenge) and the metadata1 of a sign-in form.
 //
 // The caller makes every request to Amazon, through its own client and proxy, and reads its pages. The password, the 2FA key
 // and the email are never sent to the API.
@@ -120,6 +120,21 @@ func (c *Client) WAF(ctx context.Context, in WAFInput) (*WAFResult, error) {
 	}
 	if out.Path == "" || len(out.Body) == 0 {
 		return nil, errors.New("amazon: the API answered without a body")
+	}
+	return &out, nil
+}
+
+// RXC returns the URL that passes Amazon's own browser check.
+func (c *Client) RXC(ctx context.Context, in RXCInput) (*RXCResult, error) {
+	if in.PageURL == "" || in.Script == "" && in.ScriptHash == "" {
+		return nil, errors.New("amazon: rxc needs pageUrl and script or scriptHash")
+	}
+	var out RXCResult
+	if err := c.send(ctx, "/rxc", &in, &in.Script, &in.ScriptHash, &out); err != nil {
+		return nil, err
+	}
+	if out.URL == "" {
+		return nil, errors.New("amazon: the API answered without a url")
 	}
 	return &out, nil
 }

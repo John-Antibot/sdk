@@ -98,3 +98,26 @@ type WAFResult struct {
 	Session string            `json:"session"`
 	Headers map[string]string `json:"headers"`
 }
+
+// RXCInput describes one pass of Amazon's own browser check, the page a new browser is sent through before the sign-in form.
+type RXCInput struct {
+	// Session is the machine, as in MetadataInput.
+	Session string `json:"session,omitempty"`
+	// UserAgent is the browser you fetch and post as.
+	UserAgent string `json:"userAgent,omitempty"`
+	// PageURL is the URL of the check's page, with its __rx_crp, __rx_csd and __rx_cbl.
+	PageURL string `json:"pageUrl"`
+	// Script is the page's inline scripts. Keep it set: it is sent once, and then only its hash until the API asks for it again.
+	Script string `json:"script,omitempty"`
+	// ScriptHash, when set, is sent in place of Script (see the ScriptHash function).
+	ScriptHash string `json:"scriptHash,omitempty"`
+}
+
+// RXCResult is the answer of an RXC call.
+type RXCResult struct {
+	// URL is where to go, with the check's page as Referer.
+	URL string `json:"url"`
+	// WaitMs is how long after you loaded the check's page to go there.
+	WaitMs  int    `json:"waitMs"`
+	Session string `json:"session"`
+}
