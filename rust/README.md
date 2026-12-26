@@ -1,6 +1,6 @@
 # John Antibot Rust SDK
 
-Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
+Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
 
 ```toml
 [dependencies]
@@ -17,6 +17,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
+| `amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -278,6 +279,62 @@ let next = challenge.next_round(&reply); // the POST's reply: a new token is ano
 ```
 
 `solve` is CPU work: in async code run it with `tokio::task::spawn_blocking`. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
+
+## Amazon
+
+Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+
+```rust
+use john_antibot::amazon;
+
+let am = amazon::Client::new(&key);
+// A 202 page (x-amzn-waf-action: challenge): its window.gokuProps, its challenge.js and the reply of the challenge's inputs.
+let waf = am
+    .waf(amazon::WafInput {
+        user_agent: Some(user_agent.clone()),
+        timezone: Some(zone.clone()),
+        page_url: "https://www.amazon.com/".into(),
+        goku, // amazon::Goku { key, iv, context }
+        script: challenge_js,
+        inputs, // the reply of inputs, as it came
+        ..Default::default()
+    })
+    .await?;
+// Wait waf.wait_ms, then POST waf.body with waf.content_type to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
+// The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
+
+// Every post of a sign-in form takes a new metadata1.
+let form = am
+    .metadata(amazon::MetadataInput {
+        session: Some(waf.session),
+        user_agent: Some(user_agent),
+        timezone: Some(zone),
+        page_url: sign_in_url,
+        script: fwcim, // the page's FWCIMAssets script
+        scripts, // amazon::Scripts { urls, inline_hashes }: what the page loads
+        fields: vec![
+            amazon::Field {
+                id: "ap_email_login".into(),
+                length: 18,
+                checksum: Some("377172C9".into()),
+                ..Default::default()
+            },
+            amazon::Field {
+                id: "auth-credential-autofill-hint".into(),
+                ..Default::default()
+            },
+        ],
+        loaded_at: Some(loaded_at), // SystemTime::now() when you got the page
+        ..Default::default()
+    })
+    .await?;
+// Post the form with metadata1 = form.metadata1, form.wait_ms after loaded_at.
+```
+
+- The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
+- Keep `script` set. It is sent once, then only its hash (a clone of the client knows what was sent). When the API answers `422 script_required` (free) the client sends it again.
+- A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
+- `err.is_challenge_unsupported()`: AWS WAF asked for a kind of challenge the API does not answer (`422`, free).
 
 ## Account
 

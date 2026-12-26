@@ -1,6 +1,6 @@
 # John Antibot Python SDK
 
-Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
+Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
 
 ```bash
 pip install "git+https://github.com/John-Antibot/sdk.git@v0.12.0#subdirectory=python"
@@ -15,6 +15,7 @@ Python 3.9+. One dependency, `httpx`. Typed.
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
+| `Amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `api_key`, and optionally `endpoint` (default `https://antibot.johnavenue.com`), `timeout` (seconds per HTTP call) and `http_client` (your own `httpx.Client`). Each is a context manager. Software you distribute under an organization also passes `org_key` (sent as `x-org-key`) next to each user's own `api_key`.
@@ -257,6 +258,40 @@ nxt = challenge.next_round(reply)  # the POST's reply: a new token is another ro
 
 In asyncio, `await asyncio.to_thread(challenge.solve, sec_cpt)`. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
 
+## Amazon
+
+Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+
+```python
+from john_antibot import Amazon
+from john_antibot.amazon import Field, Goku, Scripts
+
+amazon = Amazon(api_key=os.environ["JOHNANTIBOT_API_KEY"])
+
+# A 202 page (x-amzn-waf-action: challenge): its window.gokuProps, its challenge.js and the reply of the challenge's inputs.
+waf = amazon.waf(
+    user_agent=user_agent, timezone=zone, page_url="https://www.amazon.com/",
+    goku=Goku(key, iv, context), script=challenge_js, inputs=inputs,
+)
+# Wait waf.wait_ms, then POST waf.body with waf.content_type to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
+# The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
+
+# Every post of a sign-in form takes a new metadata1.
+form = amazon.metadata(
+    session=waf.session, user_agent=user_agent, timezone=zone, page_url=sign_in_url,
+    script=fwcim,  # the page's FWCIMAssets script
+    scripts=Scripts(urls, inline_hashes),  # what the page loads
+    fields=[Field("ap_email_login", 15, checksum="377172C9"), Field("auth-credential-autofill-hint")],
+    loaded_at=loaded_at,  # time.time() when you got the page
+)
+# Post the form with metadata1 = form.metadata1, form.wait_ms after loaded_at.
+```
+
+- The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
+- Keep passing `script`. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
+- A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
+- `is_challenge_unsupported(err)`: AWS WAF asked for a kind of challenge the API does not answer (`422`, free).
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -281,7 +316,7 @@ A key that is not metered has no account: `balance.metered` is `False` and `bala
 | `TimeoutError` | `max_wait` passed. The job runs on: `job(id)` reads it. |
 | `httpx.HTTPError` | The network, or `timeout` of one HTTP call. |
 
-Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`, `is_script_required`) is imported from `john_antibot` and takes the exception.
+Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`, `is_script_required`, `is_challenge_unsupported`) is imported from `john_antibot` and takes the exception.
 
 ## Async
 
@@ -296,7 +331,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
+`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai`, `AsyncAmazon` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
 
 ## Examples
 
