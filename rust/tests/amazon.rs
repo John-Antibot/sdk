@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use common::{Mock, keys, reply, serve};
 use john_antibot::Error;
-use john_antibot::amazon::{self, Field, Goku, MetadataInput, Scripts, WafInput};
+use john_antibot::amazon::{self, Field, Goku, MetadataInput, RxcInput, Scripts, WafInput};
 use serde_json::{Value, json};
 
 const METADATA: &str = r#"{"metadata1":"ECdITeCs:abc","waitMs":4120,"session":"acct-17","headers":{"sec-ch-ua-mobile":"?0"}}"#;
@@ -161,6 +161,47 @@ async fn waf_sends_the_challenge_and_decodes_the_body_to_post() {
         ("mp_verify", 900, "2")
     );
     assert_eq!(out.content_type, "multipart/form-data; boundary=x");
+}
+
+#[tokio::test]
+async fn rxc_sends_the_page_and_reads_where_to_go() {
+    let m = replies(&[(
+        200,
+        r#"{"url":"https://www.example.com/next?__rxc=a","waitMs":300,"session":"acct-17"}"#,
+    )])
+    .await;
+    let rxc = |page_url: &str, script: &str| RxcInput {
+        session: Some("acct-17".into()),
+        user_agent: Some("UA".into()),
+        page_url: page_url.into(),
+        script: script.into(),
+        ..Default::default()
+    };
+    let out = client(&m)
+        .rxc(rxc("https://www.example.com/nojavascript", "rx"))
+        .await
+        .unwrap();
+    assert_eq!(m.last().path, "/v1/amazon/rxc");
+    assert_eq!(
+        m.last().keys(),
+        keys(&["pageUrl", "script", "session", "userAgent"])
+    );
+    assert_eq!(
+        (out.url.as_str(), out.wait_ms, out.session.as_str()),
+        ("https://www.example.com/next?__rxc=a", 300, "acct-17")
+    );
+    for input in [rxc("", "rx"), rxc("https://e/", "")] {
+        assert!(matches!(client(&m).rxc(input).await, Err(Error::Input(_))));
+    }
+    assert_eq!(m.count(), 1);
+    let m = replies(&[(422, r#"{"error":"script_unsupported"}"#)]).await;
+    let err = client(&m).rxc(rxc("https://e/", "rx")).await.unwrap_err();
+    assert!(err.is_script_unsupported() && !err.is_script_required());
+    let m = replies(&[(200, "{}")]).await;
+    assert!(matches!(
+        client(&m).rxc(rxc("https://e/", "rx")).await,
+        Err(Error::Decode(_))
+    ));
 }
 
 fn named(m: &Mock) -> Vec<String> {

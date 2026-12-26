@@ -1,5 +1,5 @@
-//! Amazon sign-in: the two parts that need John Antibot's compute, the sign-in form's `metadata1` and the answer to the AWS WAF
-//! challenge. Your client makes every request to Amazon and reads its pages; the password, the 2FA key and the email are never
+//! Amazon sign-in: the parts that need John Antibot's compute, the answers to Amazon's two browser checks (RXC, and AWS WAF's
+//! challenge) and the sign-in form's `metadata1`. Your client makes every request to Amazon and reads its pages; the password, the 2FA key and the email are never
 //! sent to the API.
 //!
 //! ```no_run
@@ -198,6 +198,33 @@ pub struct WafResult {
     pub headers: BTreeMap<String, String>,
 }
 
+/// One pass of Amazon's own browser check, the page a new browser is sent through before the sign-in form.
+#[derive(Debug, Clone, Default)]
+pub struct RxcInput {
+    /// As [`MetadataInput::session`].
+    pub session: Option<String>,
+    /// The browser you fetch and post as.
+    pub user_agent: Option<String>,
+    /// The URL of the check's page, with its `__rx_crp`, `__rx_csd` and `__rx_cbl`.
+    pub page_url: String,
+    /// The page's inline scripts. Keep it set: it is sent once, then only its hash.
+    pub script: String,
+    /// Sent in place of `script` when set.
+    pub script_hash: Option<String>,
+}
+
+/// The answer of Amazon's own browser check.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RxcResult {
+    /// Where to go, with the check's page as Referer.
+    pub url: String,
+    /// How long after you loaded the check's page to go there.
+    pub wait_ms: u64,
+    /// The machine the answer was made as.
+    pub session: String,
+}
+
 fn from_base64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<u8>, D::Error> {
     base64::engine::general_purpose::STANDARD
         .decode(String::deserialize(d)?)
@@ -224,6 +251,28 @@ impl Client {
     /// The API root this client calls.
     pub fn endpoint(&self) -> &str {
         &self.core.endpoint
+    }
+
+    /// The URL that passes Amazon's own browser check.
+    pub async fn rxc(&self, input: RxcInput) -> Result<RxcResult> {
+        if input.page_url.is_empty() || (input.script.is_empty() && is_blank(&input.script_hash)) {
+            return Err(Error::Input(
+                "amazon: rxc needs page_url and script or script_hash".into(),
+            ));
+        }
+        let mut body = Map::new();
+        put(&mut body, "session", input.session.as_deref());
+        put(&mut body, "userAgent", input.user_agent.as_deref());
+        put(&mut body, "pageUrl", Some(&input.page_url));
+        let out: RxcResult = self
+            .send("/rxc", body, &input.script, input.script_hash.as_deref())
+            .await?;
+        if out.url.is_empty() {
+            return Err(Error::Decode(
+                "amazon: the API answered without a url".into(),
+            ));
+        }
+        Ok(out)
     }
 
     /// The `metadata1` of one post of a sign-in form.

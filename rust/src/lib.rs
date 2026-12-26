@@ -8,7 +8,7 @@
 //! | [`recaptcha`] | reCAPTCHA v3 tokens, classic and Enterprise, as jobs through your proxy. |
 //! | [`kasada`] | Kasada `/tl` payloads from the ips.js your client fetched. |
 //! | [`akamai`] | Akamai sensor, SBSD, telemetry and pixel payloads; SEC-CPT computed locally. |
-//! | [`amazon`] | Amazon sign-in: `metadata1` and the answer to the AWS WAF challenge. |
+//! | [`amazon`] | Amazon sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 //! | [`account`] | The balance of your key's account. |
 //!
 //! Every client is built from your API key, is cheap to clone and is `Send + Sync`. Every call returns [`Result`], whose
@@ -133,7 +133,12 @@ impl Error {
         matches!(self, Error::Api { status: 422, message, .. } if message.contains("script_required"))
     }
 
-    /// Amazon: `422 challenge_unsupported`, a kind of WAF challenge the API does not answer. Free.
+    /// Amazon: `422 script_unsupported`, a script the API cannot read: Amazon has changed it. Free. Do not send it again.
+    pub fn is_script_unsupported(&self) -> bool {
+        matches!(self, Error::Api { status: 422, message, .. } if message.contains("script_unsupported"))
+    }
+
+    /// Amazon: `422 challenge_unsupported`, a kind of challenge the API does not answer. Free.
     pub fn is_challenge_unsupported(&self) -> bool {
         matches!(self, Error::Api { status: 422, message, .. } if message.contains("challenge_unsupported"))
     }
