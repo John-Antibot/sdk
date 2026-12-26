@@ -3,7 +3,7 @@
 Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
 
 ```bash
-pip install "git+https://github.com/John-Antibot/sdk.git@v0.13.0#subdirectory=python"
+pip install "git+https://github.com/John-Antibot/sdk.git@v0.14.0#subdirectory=python"
 ```
 
 Python 3.9+. One dependency, `httpx`. Typed.
@@ -280,6 +280,18 @@ waf = amazon.waf(
 rx = amazon.rxc(session=waf.session, user_agent=user_agent, page_url=check_url, script=rx_calls)
 # Wait rx.wait_ms after you loaded that page, then GET rx.url with it as the Referer.
 # Pages that run the check themselves (home, /ap/signin, /ax/claim) take key and timezone too, and get rx.value: their cookie rxc.
+# A page that loads LatencyInteractiveAsset keeps a second cookie, cmc. Ask for it in the same call (from john_antibot.amazon import Cmc):
+page = amazon.rxc(
+    session=waf.session, user_agent=user_agent, timezone=zone, page_url=url, script=rx_calls,
+    key=rx_key,  # rx.h(user_agent + window.rx.sid)
+    cmc=Cmc(
+        key=cmc_key,  # rx.h("<NONE>" + window.ue.sid), 8 hex digits
+        request_id=ue_id,  # the page's ue_id; stays with you
+        page_type=ue_pty,  # the page's ue_pty
+        previous=cmc,  # the cmc you hold; stays with you
+    ),
+)
+# Set rxc to page.value (unless page.no_value) and cmc to page.cmc, then send your next request page.wait_ms after you loaded the page.
 
 # Every post of a sign-in form takes a new metadata1.
 form = amazon.metadata(
@@ -295,6 +307,7 @@ form = amazon.metadata(
 - The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
 - Keep passing `script`. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
+- **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `open_ms` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`no_value`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 - `is_script_unsupported(err)`: Amazon changed a script and the API cannot read it. `is_challenge_unsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
 ## Account

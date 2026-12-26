@@ -106,6 +106,22 @@ test('rxc sends the page and reads where to go', async () => {
   await assert.rejects(new Amazon({ endpoint: empty.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }), /without a url or a value/)
 })
 
+test('rxc with cmc keeps the request id and the cmc held to itself', async () => {
+  const rid = 'ABCDEFGHIJ0123456789'
+  const srv = await stub({ body: { value: 'AAB', cmc: btoa(`time1|${'\0'.repeat(20)}|rest`), waitMs: 4000, session: 's' } })
+  const page = { key: '9f3a01c2', requestId: rid, pageType: 'Detail', openMs: 4000, previous: 'held' }
+  const out = await new Amazon({ endpoint: srv.url }).rxc({ pageUrl: 'https://e/', script: 'rx', cmc: page })
+  assert.deepEqual(srv.seen[0].body.cmc, { key: '9f3a01c2', pageType: 'Detail', openMs: 4000, had: true })
+  assert.equal(out.cmc, btoa(`time1|${rid}|rest`))
+  // The order list sets no rxc, and a page left at once keeps the cmc held.
+  const list = await stub({ body: { noValue: true, waitMs: 900, session: 's' } })
+  const amazon = new Amazon({ endpoint: list.url })
+  const kept = await amazon.rxc({ pageUrl: 'https://e/', script: 'rx', cmc: { key: '9f3a01c2', requestId: rid, previous: 'held' } })
+  assert.deepEqual([kept.cmc, kept.noValue, list.seen[0].body.cmc], ['held', true, { key: '9f3a01c2', had: true }])
+  await assert.rejects(amazon.rxc({ pageUrl: 'https://e/', script: 'rx', cmc: { key: '9f3a01c2', requestId: 'short' } }), /ue_id/)
+  assert.equal(list.seen.length, 1)
+})
+
 const named = (body: object) => keys(body).filter((k) => k === 'script' || k === 'scriptHash').join('+')
 
 test('a script is sent once, and again when the API asks', async () => {

@@ -220,6 +220,24 @@ pub struct RxcInput {
     pub script: String,
     /// Sent in place of `script` when set.
     pub script_hash: Option<String>,
+    /// Asks for the page's cookie `cmc` too: for a page that loads LatencyInteractiveAsset.
+    pub cmc: Option<Cmc>,
+}
+
+/// A page whose cookie `cmc` you want: what Amazon's latency script keeps of the visitor's mouse, clicks and scrolling on it.
+/// Set [`RxcResult::cmc`] with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
+#[derive(Debug, Clone, Default)]
+pub struct Cmc {
+    /// `rx.h("<NONE>" + window.ue.sid)` as 8 hex digits, computed by you.
+    pub key: String,
+    /// The page's `ue_id`, 20 characters. It is not sent: the client puts it into the cookie.
+    pub request_id: String,
+    /// The page's `ue_pty`, empty when it has none.
+    pub page_type: String,
+    /// How long after loading the page you will send your next request. 0: a few seconds, see [`RxcResult::wait_ms`].
+    pub open_ms: u64,
+    /// The `cmc` you hold, empty without one. It is not sent; the result keeps it when the page would not rewrite it.
+    pub previous: String,
 }
 
 /// `url` for `/nojavascript`, `value` for a page that runs the check itself; the other is empty.
@@ -230,10 +248,28 @@ pub struct RxcResult {
     pub url: String,
     /// The page's cookie `rxc` (`path=/; max-age=86400`, on the page's host).
     pub value: String,
-    /// How long after you loaded the page to go to `url` or to set `value`.
+    /// The page sets no cookie `rxc` (Amazon's order list).
+    pub no_value: bool,
+    /// The cookie `cmc` to hold when you leave the page, when you asked: a new one, or the `previous` you gave.
+    pub cmc: String,
+    /// How long after you loaded the page to go to `url`, to set `value` or to send your next request.
     pub wait_ms: u64,
     /// The machine the answer was made as.
     pub session: String,
+}
+
+/// A cmc with the page's request id put into the 20 bytes the API left blank, after the time and `1|`.
+fn with_request_id(cmc: &str, request_id: &str) -> Result<String> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let mut value = engine.decode(cmc).unwrap_or_default();
+    let blank = value
+        .get_mut(6..26)
+        .ok_or_else(|| Error::Decode("amazon: the API answered with a cmc that is none".into()))?;
+    blank
+        .iter_mut()
+        .zip(request_id.bytes())
+        .for_each(|(b, c)| *b ^= c);
+    Ok(engine.encode(value))
 }
 
 fn from_base64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<u8>, D::Error> {
@@ -278,13 +314,38 @@ impl Client {
         put(&mut body, "ip", input.ip.as_deref());
         put(&mut body, "pageUrl", Some(&input.page_url));
         put(&mut body, "key", input.key.as_deref());
-        let out: RxcResult = self
+        if let Some(cmc) = &input.cmc {
+            if cmc.request_id.len() != 20 {
+                return Err(Error::Input(
+                    "amazon: rxc needs the page's request id (ue_id), 20 characters, for its cmc"
+                        .into(),
+                ));
+            }
+            // The request id and the cookie held stay here.
+            let mut page = Map::new();
+            put(&mut page, "key", Some(&cmc.key));
+            put(&mut page, "pageType", Some(&cmc.page_type));
+            if cmc.open_ms > 0 {
+                page.insert("openMs".into(), cmc.open_ms.into());
+            }
+            if !cmc.previous.is_empty() {
+                page.insert("had".into(), true.into());
+            }
+            body.insert("cmc".into(), Value::Object(page));
+        }
+        let mut out: RxcResult = self
             .send("/rxc", body, &input.script, input.script_hash.as_deref())
             .await?;
-        if out.url.is_empty() && out.value.is_empty() {
+        if out.url.is_empty() && out.value.is_empty() && !out.no_value {
             return Err(Error::Decode(
                 "amazon: the API answered without a url or a value".into(),
             ));
+        }
+        if let Some(cmc) = input.cmc {
+            out.cmc = match out.cmc.is_empty() {
+                true => cmc.previous,
+                false => with_request_id(&out.cmc, &cmc.request_id)?,
+            };
         }
         Ok(out)
     }

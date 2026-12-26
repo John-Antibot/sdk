@@ -3,6 +3,7 @@ package amazon
 import (
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -178,6 +179,44 @@ func TestRXC(t *testing.T) {
 	client, _ = stub(t, reply{200, `{"waitMs":1}`})
 	if _, err := client.RXC(ctx, RXCInput{PageURL: "https://e/", Script: "rx"}); err == nil {
 		t.Fatal("an empty answer passed")
+	}
+}
+
+func TestRXCWithCMC(t *testing.T) {
+	ctx := context.Background()
+	const rid = "ABCDEFGHIJ0123456789"
+	blank := []byte("time1|" + strings.Repeat("\x00", 20) + "|rest")
+	client, calls := stub(t, reply{200, `{"value":"AAB","cmc":"` + base64.StdEncoding.EncodeToString(blank) + `","waitMs":4000,"session":"s"}`})
+	page := CMC{Key: "9f3a01c2", RequestID: rid, PageType: "Detail", OpenMs: 4000, Previous: "held"}
+	in := RXCInput{PageURL: "https://e/", Script: "rx", CMC: &page}
+	out, err := client.RXC(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The request id and the cookie held stay here.
+	if got := string((*calls)[0].body["cmc"]); got != `{"key":"9f3a01c2","pageType":"Detail","openMs":4000,"had":true}` {
+		t.Fatalf("cmc sent = %s", got)
+	}
+	if want := base64.StdEncoding.EncodeToString([]byte("time1|" + rid + "|rest")); out.CMC != want {
+		t.Fatalf("cmc = %q", out.CMC)
+	}
+	// The order list sets no rxc, and a page left at once keeps the cmc held.
+	client, calls = stub(t, reply{200, `{"noValue":true,"waitMs":900,"session":"s"}`})
+	page.Previous, page.PageType, page.OpenMs = "held", "", 0
+	if out, err = client.RXC(ctx, in); err != nil || out.CMC != "held" || !out.NoValue || out.Value != "" {
+		t.Fatal(out, err)
+	}
+	if got := string((*calls)[0].body["cmc"]); got != `{"key":"9f3a01c2","had":true}` {
+		t.Fatalf("cmc sent = %s", got)
+	}
+	page.RequestID = "short"
+	if _, err := client.RXC(ctx, in); err == nil || len(*calls) != 1 {
+		t.Fatal("a request id that is none passed")
+	}
+	client, _ = stub(t, reply{200, `{"value":"AAB","cmc":"AAAA","waitMs":1,"session":"s"}`})
+	page.RequestID = rid
+	if _, err := client.RXC(ctx, in); err == nil {
+		t.Fatal("a cmc too short passed")
 	}
 }
 

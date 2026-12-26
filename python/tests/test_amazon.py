@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from typing import Any, Dict, List
 
 import pytest
@@ -91,6 +92,25 @@ def test_rxc(make):
     assert ja.is_script_unsupported(err.value) and not ja.is_script_required(err.value)
     with pytest.raises(ValueError, match="without a url or a value"):
         make(ja.Amazon, API({RXC: {"waitMs": 1}})).rxc(page_url="https://e/", script="rx")
+
+
+def test_rxc_with_cmc(make):
+    rid = "ABCDEFGHIJ0123456789"
+    blank = base64.b64encode(b"time1|" + bytes(20) + b"|rest").decode()
+    api = API({RXC: {"value": "AAB", "cmc": blank, "waitMs": 4000, "session": "s"}})
+    page = amazon.Cmc(key="9f3a01c2", request_id=rid, page_type="Detail", open_ms=4000, previous="held")
+    out = make(ja.Amazon, api).rxc(page_url="https://e/", script="rx", cmc=page)
+    # The request id and the cmc held stay here.
+    assert api.last.body["cmc"] == {"key": "9f3a01c2", "pageType": "Detail", "openMs": 4000, "had": True}
+    assert out.cmc == base64.b64encode(f"time1|{rid}|rest".encode()).decode()
+    # The order list sets no rxc, and a page left at once keeps the cmc held.
+    api = API({RXC: {"noValue": True, "waitMs": 900, "session": "s"}})
+    client = make(ja.Amazon, api)
+    kept = client.rxc(page_url="https://e/", script="rx", cmc=amazon.Cmc(key="9f3a01c2", request_id=rid, previous="held"))
+    assert (kept.cmc, kept.no_value, api.last.body["cmc"]) == ("held", True, {"key": "9f3a01c2", "had": True})
+    with pytest.raises(ValueError, match="ue_id"):
+        client.rxc(page_url="https://e/", script="rx", cmc=amazon.Cmc(key="9f3a01c2", request_id="short"))
+    assert len(api.seen) == 1
 
 
 def _named(api: API) -> List[str]:

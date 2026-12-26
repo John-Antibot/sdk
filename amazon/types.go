@@ -119,6 +119,33 @@ type RXCInput struct {
 	Script string `json:"script,omitempty"`
 	// ScriptHash, when set, is sent in place of Script (see the ScriptHash function).
 	ScriptHash string `json:"scriptHash,omitempty"`
+	// CMC, when set, asks for the page's cookie cmc too: for a page that loads LatencyInteractiveAsset.
+	CMC *CMC `json:"cmc,omitempty"`
+}
+
+// CMC describes a page whose cookie cmc you want: what Amazon's latency script keeps of the visitor's mouse, clicks and
+// scrolling on it. Set the result's CMC with Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax.
+type CMC struct {
+	// Key is rx.h("<NONE>" + window.ue.sid) as 8 hex digits, computed by you.
+	Key string
+	// RequestID is the page's ue_id, 20 characters. It is not sent: the client puts it into the cookie.
+	RequestID string
+	// PageType is the page's ue_pty, "" when it has none.
+	PageType string
+	// OpenMs is how long after loading the page you will send your next request. 0: a few seconds, see the result's WaitMs.
+	OpenMs int
+	// Previous is the cmc you hold, "" without one. It is not sent; the result keeps it when the page would not rewrite it.
+	Previous string
+}
+
+// MarshalJSON leaves out what stays with you: the request id and the cookie you hold.
+func (c CMC) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Key      string `json:"key"`
+		PageType string `json:"pageType,omitempty"`
+		OpenMs   int    `json:"openMs,omitempty"`
+		Had      bool   `json:"had,omitempty"`
+	}{c.Key, c.PageType, c.OpenMs, c.Previous != ""})
 }
 
 // RXCResult is the answer of an RXC call: URL for /nojavascript, Value for a page that runs the check itself.
@@ -127,7 +154,11 @@ type RXCResult struct {
 	URL string `json:"url"`
 	// Value is the page's cookie rxc (path=/; max-age=86400, on the page's host).
 	Value string `json:"value"`
-	// WaitMs is how long after you loaded the page to go to URL or to set Value.
+	// NoValue says the page sets no cookie rxc (Amazon's order list).
+	NoValue bool `json:"noValue"`
+	// CMC is the cookie cmc to hold when you leave the page, when you asked: a new one, or the Previous you gave.
+	CMC string `json:"cmc"`
+	// WaitMs is how long after you loaded the page to go to URL, to set Value or to send your next request.
 	WaitMs  int    `json:"waitMs"`
 	Session string `json:"session"`
 }

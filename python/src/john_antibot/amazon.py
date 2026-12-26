@@ -18,6 +18,7 @@ from .errors import ApiError, is_script_required
 __all__ = [
     "Amazon",
     "AsyncAmazon",
+    "Cmc",
     "Field",
     "Goku",
     "MetadataResult",
@@ -91,6 +92,25 @@ class WafResult:
 
 
 @dataclass
+class Cmc:
+    """A page whose cookie cmc you want: what Amazon's latency script keeps of the visitor's mouse, clicks and scrolling on it.
+
+    Set RxcResult.cmc with Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax.
+    """
+
+    # rx.h("<NONE>" + window.ue.sid) as 8 hex digits, computed by you.
+    key: str
+    # The page's ue_id, 20 characters. It is not sent: the client puts it into the cookie.
+    request_id: str
+    # The page's ue_pty.
+    page_type: str = ""
+    # How long after loading the page you will send your next request. 0: a few seconds, see RxcResult.wait_ms.
+    open_ms: int = 0
+    # The cmc you hold. It is not sent; the result keeps it when the page would not rewrite it.
+    previous: str = ""
+
+
+@dataclass
 class RxcResult:
     """The answer of Amazon's own browser check: url for /nojavascript, value for a page that runs the check itself."""
 
@@ -98,9 +118,13 @@ class RxcResult:
     url: str = ""
     # The page's cookie rxc (path=/; max-age=86400, on the page's host).
     value: str = ""
-    # How long after you loaded the page to go to url or to set value.
+    # How long after you loaded the page to go to url, to set value or to send your next request.
     wait_ms: int = 0
     session: str = ""
+    # The page sets no cookie rxc (Amazon's order list).
+    no_value: bool = False
+    # The cookie cmc to hold when you leave the page, when you asked: a new one, or the previous you gave.
+    cmc: str = ""
 
 
 def _text(data: Dict[str, Any], key: str) -> str:
@@ -116,6 +140,16 @@ def _number(data: Dict[str, Any], key: str) -> int:
 def _headers(data: Dict[str, Any]) -> Dict[str, str]:
     raw = data.get("headers")
     return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+
+def _with_request_id(cmc: str, request_id: str) -> str:
+    """A cmc with the page's request id put into the 20 bytes the API left blank, after the time and "1|"."""
+    value = bytearray(base64.b64decode(cmc))
+    if len(value) < 26:
+        raise ValueError("amazon: the API answered with a cmc that is none")
+    for i, c in enumerate(request_id.encode()):
+        value[6 + i] ^= c
+    return base64.b64encode(value).decode()
 
 
 def _post(task: str, fields: Dict[str, Any], script: str, given: str, held: Set[str]) -> Op[Dict[str, Any]]:
@@ -177,15 +211,28 @@ def _waf(
 
 def _rxc(
     held: Set[str], *, page_url: str, script: str, script_hash: str, key: str, session: str, user_agent: str, timezone: str, ip: str,
+    cmc: Optional[Cmc],
 ) -> Op[RxcResult]:
     if not page_url or not (script or script_hash):
         raise ValueError("amazon: rxc needs page_url and script or script_hash")
+    if cmc and len(cmc.request_id.encode()) != 20:
+        raise ValueError("amazon: rxc needs the page's request id (ue_id), 20 characters, for its cmc")
+    # The request id and the cookie held stay here.
+    page = None if cmc is None else {k: v for k, v in (
+        ("key", cmc.key), ("pageType", cmc.page_type), ("openMs", cmc.open_ms), ("had", bool(cmc.previous))) if v}
     data = yield from _post("rxc", {
-        "session": session, "userAgent": user_agent, "timezone": timezone, "ip": ip, "pageUrl": page_url, "key": key,
+        "session": session, "userAgent": user_agent, "timezone": timezone, "ip": ip, "pageUrl": page_url, "key": key, "cmc": page,
     }, script, script_hash, held)
-    if not _text(data, "url") and not _text(data, "value"):
+    no_value = data.get("noValue") is True
+    if not _text(data, "url") and not _text(data, "value") and not no_value:
         raise ValueError("amazon: the API answered without a url or a value")
-    return RxcResult(url=_text(data, "url"), value=_text(data, "value"), wait_ms=_number(data, "waitMs"), session=_text(data, "session"))
+    held_cmc = ""
+    if cmc:
+        held_cmc = _with_request_id(_text(data, "cmc"), cmc.request_id) if _text(data, "cmc") else cmc.previous
+    return RxcResult(
+        url=_text(data, "url"), value=_text(data, "value"), wait_ms=_number(data, "waitMs"), session=_text(data, "session"),
+        no_value=no_value, cmc=held_cmc,
+    )
 
 
 class _Held:
@@ -207,16 +254,17 @@ class Amazon(_Held, _Sync):
 
     def rxc(
         self, *, page_url: str, script: str = "", script_hash: str = "", key: str = "", session: str = "", user_agent: str = "",
-        timezone: str = "", ip: str = "",
+        timezone: str = "", ip: str = "", cmc: Optional[Cmc] = None,
     ) -> RxcResult:
         """Amazon's own browser check: the url that passes it, or the value of a page's rxc cookie.
 
         script is every rx.ex64("...","load") call of the page, joined by "\\n". For a page that runs the check itself, pass key,
-        rx.h(user_agent + window.rx.sid) as 8 hex digits, computed by you, and timezone or ip.
+        rx.h(user_agent + window.rx.sid) as 8 hex digits, computed by you, and timezone or ip. cmc asks for the page's cookie
+        cmc too, for a page that loads LatencyInteractiveAsset.
         """
         return self._run(_rxc(
             self._held, page_url=page_url, script=script, script_hash=script_hash, key=key, session=session, user_agent=user_agent,
-            timezone=timezone, ip=ip,
+            timezone=timezone, ip=ip, cmc=cmc,
         ))
 
     def metadata(
@@ -249,11 +297,11 @@ class AsyncAmazon(_Held, _Async):
 
     async def rxc(
         self, *, page_url: str, script: str = "", script_hash: str = "", key: str = "", session: str = "", user_agent: str = "",
-        timezone: str = "", ip: str = "",
+        timezone: str = "", ip: str = "", cmc: Optional[Cmc] = None,
     ) -> RxcResult:
         return await self._run(_rxc(
             self._held, page_url=page_url, script=script, script_hash=script_hash, key=key, session=session, user_agent=user_agent,
-            timezone=timezone, ip=ip,
+            timezone=timezone, ip=ip, cmc=cmc,
         ))
 
     async def metadata(

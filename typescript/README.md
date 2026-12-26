@@ -3,7 +3,7 @@
 TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.13.0/john-antibot-sdk-0.13.0.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.14.0/john-antibot-sdk-0.14.0.tgz
 ```
 
 | Class | |
@@ -257,6 +257,18 @@ const waf = await amazon.waf({ userAgent, timezone, pageUrl: 'https://www.amazon
 const rx = await amazon.rxc({ session: waf.session, userAgent, pageUrl: checkUrl, script: rxCalls })
 // Wait rx.waitMs after you loaded that page, then GET rx.url with it as the Referer.
 // Pages that run the check themselves (home, /ap/signin, /ax/claim) take key and timezone too, and get rx.value: their cookie rxc.
+// A page that loads LatencyInteractiveAsset keeps a second cookie, cmc. Ask for it in the same call:
+const page = await amazon.rxc({
+  session: waf.session, userAgent, timezone, pageUrl, script: rxCalls,
+  key: rxKey, // rx.h(userAgent + window.rx.sid)
+  cmc: {
+    key: cmcKey, // rx.h("<NONE>" + window.ue.sid), 8 hex digits
+    requestId: ueId, // the page's ue_id; stays with you
+    pageType: uePty, // the page's ue_pty
+    previous: cmc, // the cmc you hold; stays with you
+  },
+})
+// Set rxc to page.value (unless page.noValue) and cmc to page.cmc, then send your next request page.waitMs after you loaded the page.
 
 // Every post of a sign-in form takes a new metadata1.
 const form = await amazon.metadata({
@@ -272,6 +284,7 @@ const form = await amazon.metadata({
 - The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
 - Keep `script` set. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
+- **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `openMs` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`noValue`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 - `isScriptUnsupported(err)`: Amazon changed a script and the API cannot read it. `isChallengeUnsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
 ## Account
@@ -331,7 +344,7 @@ new Akamai(options)
 parseSecChallenge(body) → SecChallenge { solve(secCpt, { signal? }), nextRound(reply) }
 parseSensorScript / parseSbsdScript / parsePixel (html, pageUrl); parsePixelScriptVar(script); scriptHash(script)
 new Amazon(options)
-  .rxc(input) → { url, waitMs, session }
+  .rxc(input) → { url?, value?, noValue?, cmc?, waitMs, session }
   .waf(input) → { path, contentType, body, waitMs, session, headers }
   .metadata(input) → { metadata1, waitMs, session, headers }
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
