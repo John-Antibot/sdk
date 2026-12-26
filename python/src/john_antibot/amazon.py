@@ -1,5 +1,5 @@
-"""Amazon sign-in: the two parts that need John Antibot's compute, the sign-in form's metadata1 and the answer to the AWS WAF
-challenge.
+"""Amazon sign-in: the parts that need John Antibot's compute, the answers to Amazon's two browser checks (RXC, and AWS WAF's
+challenge) and the sign-in form's metadata1.
 
 Your client makes every request to Amazon and reads its pages; the password, the 2FA key and the email are never sent to the API.
 """
@@ -21,6 +21,7 @@ __all__ = [
     "Field",
     "Goku",
     "MetadataResult",
+    "RxcResult",
     "Scripts",
     "WafResult",
     "script_hash",
@@ -87,6 +88,17 @@ class WafResult:
     wait_ms: int = 0
     session: str = ""
     headers: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class RxcResult:
+    """The answer of Amazon's own browser check."""
+
+    # Where to go, with the check's page as Referer.
+    url: str
+    # How long after you loaded the check's page to go there.
+    wait_ms: int = 0
+    session: str = ""
 
 
 def _text(data: Dict[str, Any], key: str) -> str:
@@ -161,6 +173,15 @@ def _waf(
     )
 
 
+def _rxc(held: Set[str], *, page_url: str, script: str, script_hash: str, session: str, user_agent: str) -> Op[RxcResult]:
+    if not page_url or not (script or script_hash):
+        raise ValueError("amazon: rxc needs page_url and script or script_hash")
+    data = yield from _post("rxc", {"session": session, "userAgent": user_agent, "pageUrl": page_url}, script, script_hash, held)
+    if not _text(data, "url"):
+        raise ValueError("amazon: the API answered without a url")
+    return RxcResult(url=_text(data, "url"), wait_ms=_number(data, "waitMs"), session=_text(data, "session"))
+
+
 class _Held:
     @cached_property
     def _held(self) -> Set[str]:
@@ -169,7 +190,7 @@ class _Held:
 
 
 class Amazon(_Held, _Sync):
-    """Amazon client: fetch and post with your client; this makes metadata1 and the WAF answer.
+    """Amazon client: fetch and post with your client; this makes the answers to Amazon's browser checks and metadata1.
 
     Keep passing ``script``: it is sent once, then only its hash until the API asks for it again. ``session`` keeps one machine;
     ``timezone`` is the zone of the exit, or set ``ip``, its address. ``loaded_at`` is time.time() when you got the page.
@@ -177,6 +198,14 @@ class Amazon(_Held, _Sync):
 
     _service = SERVICE
     _default_timeout = 60.0
+
+    def rxc(
+        self, *, page_url: str, script: str = "", script_hash: str = "", session: str = "", user_agent: str = "",
+    ) -> RxcResult:
+        """The URL that passes Amazon's own browser check. page_url is the check's page, script its inline scripts."""
+        return self._run(_rxc(
+            self._held, page_url=page_url, script=script, script_hash=script_hash, session=session, user_agent=user_agent,
+        ))
 
     def metadata(
         self, *, page_url: str, script: str = "", script_hash: str = "", scripts: Optional[Scripts] = None,
@@ -205,6 +234,13 @@ class AsyncAmazon(_Held, _Async):
 
     _service = SERVICE
     _default_timeout = 60.0
+
+    async def rxc(
+        self, *, page_url: str, script: str = "", script_hash: str = "", session: str = "", user_agent: str = "",
+    ) -> RxcResult:
+        return await self._run(_rxc(
+            self._held, page_url=page_url, script=script, script_hash=script_hash, session=session, user_agent=user_agent,
+        ))
 
     async def metadata(
         self, *, page_url: str, script: str = "", script_hash: str = "", scripts: Optional[Scripts] = None,

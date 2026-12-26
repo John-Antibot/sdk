@@ -13,6 +13,7 @@ METADATA = {"metadata1": "ECdITeCs:abc", "waitMs": 4120, "session": "acct-17", "
 WAF = {"path": "mp_verify", "contentType": "multipart/form-data; boundary=x", "body": "LS14DQo=", "waitMs": 900, "session": "acct-17", "headers": {"dpr": "2"}}
 REQUIRED = (422, {"error": "script_required", "session": "acct-17"})
 ROUTES = ("POST /v1/amazon/metadata", "POST /v1/amazon/waf")
+RXC = "POST /v1/amazon/rxc"
 
 
 def metadata_args(**more: Any) -> Dict[str, Any]:
@@ -63,6 +64,24 @@ def test_waf(make):
     assert api.last.body["goku"] == {"key": "k", "iv": "i", "context": "c"}
     assert api.last.body["inputs"] == waf_args()["inputs"]
     assert out == amazon.WafResult("mp_verify", "multipart/form-data; boundary=x", b"--x\r\n", 900, "acct-17", {"dpr": "2"})
+
+
+def test_rxc(make):
+    reply = {"url": "https://www.example.com/next?__rxc=a", "waitMs": 300, "session": "acct-17"}
+    api = API({RXC: reply})
+    client = make(ja.Amazon, api)
+    out = client.rxc(session="acct-17", user_agent="UA", page_url="https://www.example.com/nojavascript", script="rx")
+    assert sorted(api.last.body) == ["pageUrl", "script", "session", "userAgent"]
+    assert out == amazon.RxcResult("https://www.example.com/next?__rxc=a", 300, "acct-17")
+    for args in ({"page_url": "", "script": "rx"}, {"page_url": "https://e/"}):
+        with pytest.raises(ValueError):
+            client.rxc(**args)
+    assert len(api.seen) == 1
+    with pytest.raises(ja.ApiError) as err:
+        make(ja.Amazon, API({RXC: (422, {"error": "script_unsupported"})})).rxc(page_url="https://e/", script="rx")
+    assert ja.is_script_unsupported(err.value) and not ja.is_script_required(err.value)
+    with pytest.raises(ValueError, match="without a url"):
+        make(ja.Amazon, API({RXC: {}})).rxc(page_url="https://e/", script="rx")
 
 
 def _named(api: API) -> List[str]:

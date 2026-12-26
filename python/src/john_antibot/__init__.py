@@ -23,6 +23,7 @@ from .errors import (
     is_rate_limited,
     is_rotating_proxy,
     is_script_required,
+    is_script_unsupported,
     is_site_not_approved,
 )
 
@@ -58,5 +59,6 @@ __all__ = [
     "is_rate_limited",
     "is_rotating_proxy",
     "is_script_required",
+    "is_script_unsupported",
     "is_site_not_approved",
 ]
