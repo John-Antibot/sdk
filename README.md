@@ -1,13 +1,13 @@
 # John Antibot SDKs
 
-Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance.
+Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
 
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.12.0/john-antibot-sdk-0.12.0.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.12.0#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.12.0` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.13.0/john-antibot-sdk-0.13.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.13.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.13.0` | [rust](rust) |
 
 # Go
 
@@ -20,6 +20,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
+| `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -260,6 +261,64 @@ Sensor, SBSD, telemetry and pixel calls are charged, and the price is returned w
 | `IsRateLimited` | `429`: wait, then try again. |
 | `IsBadRequest` | The input was refused: a field, the user agent. |
 | `IsNotAvailable` | Akamai is not available on the API you call. |
+
+## Amazon
+
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+
+```go
+am, _ := amazon.New(amazon.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
+
+// A first request is answered 202 (x-amzn-waf-action: challenge). From that page take window.gokuProps and the address of
+// challenge.js, then GET challenge.js and the challenge's inputs.
+waf, err := am.WAF(ctx, amazon.WAFInput{
+	UserAgent: userAgent, Timezone: "America/Los_Angeles", // the zone of your proxy (or IP, its address)
+	PageURL: "https://www.amazon.com/",
+	Goku:    amazon.Goku{Key: gokuKey, IV: gokuIV, Context: gokuContext},
+	Script:  challengeJS,
+	Inputs:  inputs, // the reply of inputs, as it came
+})
+// Wait waf.WaitMs, then POST waf.Body with waf.ContentType to <directory of challenge.js>/<waf.Path>?region=<inputs.challenge.region>.
+// The reply's token is the cookie aws-waf-token: set it and load the page again. A reply with inputs instead is another round.
+
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its rx.ex64 calls.
+rx, err := am.RXC(ctx, amazon.RXCInput{Session: waf.Session, UserAgent: userAgent, PageURL: checkURL, Script: rxCalls})
+// Wait rx.WaitMs after you loaded that page, then GET rx.URL with it as the Referer.
+// Pages that run the check themselves (home, /ap/signin, /ax/claim) take Key and Timezone too, and get rx.Value: their cookie rxc.
+
+// On the sign-in page, every post of the form takes a new metadata1.
+res, err := am.Metadata(ctx, amazon.MetadataInput{
+	Session: waf.Session, UserAgent: userAgent, Timezone: "America/Los_Angeles",
+	PageURL: signInURL, Referrer: "https://www.amazon.com/",
+	Script:  fwcim,   // the page's FWCIMAssets script
+	Scripts: scripts, // amazon.Scripts: what the page loads
+	Fields: []amazon.Field{ // the form's inputs: how many characters were typed, never what
+		{ID: "ap_email_login", Length: 15, Checksum: "377172C9"},
+		{ID: "auth-credential-autofill-hint"},
+	},
+	LoadedAt: loadedAt,
+})
+// Post the form with metadata1 = res.Metadata1, res.WaitMs after loadedAt.
+```
+
+- **Session.** The same `Session` is the same machine. Keep one per account and send the result's `Session` in the next call.
+- **Keep `Script` set.** It is sent once, then only its hash (`amazon.ScriptHash`). When the API no longer holds it, it answers `422 script_required`, which is free, and the client sends the call again with it.
+- **Client hints.** `Headers` of a result are those of its machine: send Amazon the ones its `accept-ch` asked for.
+
+### Billing and errors
+
+The price is charged when the request is sent and returned if it fails. A non-200 reply is an `*amazon.APIError` with `StatusCode` and `Message`.
+
+| Check | Meaning |
+|---|---|
+| `amazon.IsScriptRequired(err)` | The API does not hold the script you named (`422`). Free. Send `Script`. |
+| `IsScriptUnsupported` | Amazon changed a script and the API cannot read it (`422`). Free. Do not send it again. |
+| `IsChallengeUnsupported` | Amazon asked for a kind of challenge the API does not answer (`422`). Free. |
+| `IsInsufficientBalance` | The balance is below the price. |
+| `IsSiteNotApproved` | The site is not approved for your key. |
+| `IsRateLimited` | `429`: wait, then try again. |
+| `IsBadRequest` | The input was refused: a field, the user agent. |
+| `IsNotAvailable` | Amazon is not available on the API you call. |
 
 ## Account
 

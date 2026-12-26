@@ -66,8 +66,19 @@ def is_bad_request(err: BaseException) -> bool:
 
 
 def is_script_required(err: BaseException) -> bool:
-    """Akamai: 422 script_required, the API does not hold the script the call named. Free. A call with ``script`` is sent again."""
+    """Akamai, Amazon: 422 script_required, the API does not hold the script the call named. Free. A call with ``script`` is
+    sent again."""
     return isinstance(err, ApiError) and err.status == 422 and "script_required" in err.message
+
+
+def is_script_unsupported(err: BaseException) -> bool:
+    """Amazon: 422 script_unsupported, a script the API cannot read: Amazon has changed it. Free. Do not send it again."""
+    return isinstance(err, ApiError) and err.status == 422 and "script_unsupported" in err.message
+
+
+def is_challenge_unsupported(err: BaseException) -> bool:
+    """Amazon: 422 challenge_unsupported, a kind of challenge the API does not answer. Free."""
+    return isinstance(err, ApiError) and err.status == 422 and "challenge_unsupported" in err.message
 
 
 def is_bad_key(err: BaseException) -> bool:

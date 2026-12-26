@@ -1,9 +1,9 @@
 # John Antibot TypeScript SDK
 
-TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada and Akamai APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
+TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.12.0/john-antibot-sdk-0.12.0.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.13.0/john-antibot-sdk-0.13.0.tgz
 ```
 
 | Class | |
@@ -13,9 +13,10 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.12.0/john-a
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
+| `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `Account` | The balance of your key's account. |
 
-Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada and Akamai 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
+Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai and Amazon 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
 
 ## DataDome
 
@@ -238,6 +239,41 @@ const next = challenge.nextRound(reply) // the POST's reply: a new token is anot
 
 `solve` gives the event loop a turn as it works. A challenge that asks for more than 32 answers, or more than 3,000,000 as difficulty × answers, is refused.
 
+## Amazon
+
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+
+```ts
+import { Amazon } from '@john-antibot/sdk'
+
+const amazon = new Amazon({ apiKey: process.env.JOHNANTIBOT_API_KEY })
+
+// A 202 page (x-amzn-waf-action: challenge): its window.gokuProps, its challenge.js and the reply of the challenge's inputs.
+const waf = await amazon.waf({ userAgent, timezone, pageUrl: 'https://www.amazon.com/', goku, script: challengeJs, inputs })
+// Wait waf.waitMs, then POST waf.body with waf.contentType to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
+// The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
+
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its rx.ex64 calls.
+const rx = await amazon.rxc({ session: waf.session, userAgent, pageUrl: checkUrl, script: rxCalls })
+// Wait rx.waitMs after you loaded that page, then GET rx.url with it as the Referer.
+// Pages that run the check themselves (home, /ap/signin, /ax/claim) take key and timezone too, and get rx.value: their cookie rxc.
+
+// Every post of a sign-in form takes a new metadata1.
+const form = await amazon.metadata({
+  session: waf.session, userAgent, timezone, pageUrl: signInUrl,
+  script: fwcim, // the page's FWCIMAssets script
+  scripts, // { urls, inlineHashes }: what the page loads
+  fields: [{ id: 'ap_email_login', length: 15, checksum: '377172C9' }, { id: 'auth-credential-autofill-hint', length: 0 }],
+  loadedAt, // Date.now() when you got the page
+})
+// Post the form with metadata1 = form.metadata1, form.waitMs after loadedAt.
+```
+
+- The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
+- Keep `script` set. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
+- A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
+- `isScriptUnsupported(err)`: Amazon changed a script and the API cannot read it. `isChallengeUnsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -294,10 +330,14 @@ new Akamai(options)
   .generatePixel(input) → { payload, postUrl, headers, session, userAgent }
 parseSecChallenge(body) → SecChallenge { solve(secCpt, { signal? }), nextRound(reply) }
 parseSensorScript / parseSbsdScript / parsePixel (html, pageUrl); parsePixelScriptVar(script); scriptHash(script)
+new Amazon(options)
+  .rxc(input) → { url, waitMs, session }
+  .waf(input) → { path, contentType, body, waitMs, session, headers }
+  .metadata(input) → { metadata1, waitMs, session, headers }
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
 ApiError { status, message, hardblock }; JobError { id, state, message, retry }
 isHardblock, isPuzzleUnsupported, isRateLimited, isDeclined, isRotatingProxy, isNoChallenge,
-isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey, isScriptRequired (err) → boolean
+isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey, isScriptRequired, isScriptUnsupported, isChallengeUnsupported (err) → boolean
 ```
 
 ## Development

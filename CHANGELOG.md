@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — 2026-12-25
+
+### Added
+
+- **Amazon** (Go, TypeScript, Python, Rust): `rxc`, the answer to Amazon's own browser check (a URL, or a page's `rxc` cookie); `waf`, the answer to the AWS WAF
+  challenge; and `metadata`, the `metadata1` of a sign-in form. A script is sent once, then its hash, with one resend on
+  `422 script_required`. `422 script_unsupported` and `422 challenge_unsupported` have their own checks.
+
 ## 0.12.0 — 2026-12-22
 
 ### Added

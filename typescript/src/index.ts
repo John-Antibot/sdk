@@ -13,6 +13,8 @@ export {
   isNoChallenge,
   isRotatingProxy,
   isScriptRequired,
+  isChallengeUnsupported,
+  isScriptUnsupported,
 } from './http.ts'
 export type { ClientOptions, CallOptions, Job, JobState, JobOptions } from './http.ts'
 export * from './datadome.ts'
@@ -22,6 +24,7 @@ export * from './cloudflare.ts'
 export * from './recaptcha.ts'
 export * from './kasada.ts'
 export * from './akamai.ts'
+export * from './amazon.ts'
 export { SecChallenge, parseSecChallenge } from './sec-cpt.ts'
 export type { SecChallengeFields, SecCptStep } from './sec-cpt.ts'
 export * from './account.ts'
