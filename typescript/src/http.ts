@@ -62,8 +62,10 @@ export const isInsufficientBalance = (err: unknown): boolean => api(err, 402)
 export const isSiteNotApproved = (err: unknown): boolean => api(err, 403)
 /** `400`: the input was refused. */
 export const isBadRequest = (err: unknown): boolean => api(err, 400)
-/** Akamai: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
+/** Akamai, Amazon: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
 export const isScriptRequired = (err: unknown): boolean => api(err, 422) && err.message.includes('script_required')
+/** Amazon: `422 challenge_unsupported`, a kind of WAF challenge the API does not answer. Free. */
+export const isChallengeUnsupported = (err: unknown): boolean => api(err, 422) && err.message.includes('challenge_unsupported')
 /** `401`: the key is missing, unknown or revoked, or its account is disabled. */
 export const isBadKey = (err: unknown): boolean => api(err, 401)
 /** A job the site turned down: send another. */
