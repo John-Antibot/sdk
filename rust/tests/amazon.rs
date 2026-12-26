@@ -1,0 +1,302 @@
+mod common;
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use common::{Mock, keys, reply, serve};
+use john_antibot::Error;
+use john_antibot::amazon::{self, Field, Goku, MetadataInput, Scripts, WafInput};
+use serde_json::{Value, json};
+
+const METADATA: &str = r#"{"metadata1":"ECdITeCs:abc","waitMs":4120,"session":"acct-17","headers":{"sec-ch-ua-mobile":"?0"}}"#;
+const WAF: &str = r#"{"path":"mp_verify","contentType":"multipart/form-data; boundary=x","body":"LS14DQo=","waitMs":900,"session":"acct-17","headers":{"dpr":"2"}}"#;
+const REQUIRED: &str = r#"{"error":"script_required","session":"acct-17"}"#;
+
+fn client(m: &Mock) -> amazon::Client {
+    amazon::Client::builder("key")
+        .org_key("org")
+        .endpoint(format!("{}/", m.url))
+        .build()
+        .unwrap()
+}
+
+/// Answers the calls in turn (the last reply repeats).
+async fn replies(all: &'static [(u16, &'static str)]) -> Mock {
+    serve(move |_, n| {
+        let (status, body) = all[n.min(all.len() - 1)];
+        reply(status, body)
+    })
+    .await
+}
+
+fn metadata() -> MetadataInput {
+    MetadataInput {
+        script: "fwcim".into(),
+        page_url: "https://www.example.com/ap/signin".into(),
+        ..Default::default()
+    }
+}
+
+fn waf() -> WafInput {
+    WafInput {
+        page_url: "https://www.example.com/".into(),
+        script: "challenge".into(),
+        goku: Goku {
+            key: "k".into(),
+            iv: "i".into(),
+            context: "c".into(),
+        },
+        inputs: r#"{"challenge":{"input":"x","region":"us-east-1"},"difficulty":1}"#.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn metadata_sends_the_page_and_reads_the_result() {
+    let m = replies(&[(200, METADATA)]).await;
+    let out = client(&m)
+        .metadata(MetadataInput {
+            session: Some("acct-17".into()),
+            user_agent: Some("UA".into()),
+            timezone: Some("America/Los_Angeles".into()),
+            referrer: Some("https://www.example.com/".into()),
+            scripts: Scripts {
+                urls: vec!["https://m.example.com/a.js".into()],
+                inline_hashes: vec![-314038750],
+            },
+            fields: vec![
+                Field {
+                    id: "ap_email_login".into(),
+                    length: 16,
+                    checksum: Some("616DF5A1".into()),
+                    ..Default::default()
+                },
+                Field {
+                    id: "ap_otp_code".into(),
+                    input_type: Some("tel".into()),
+                    length: 6,
+                    ..Default::default()
+                },
+                Field {
+                    id: "auth-credential-autofill-hint".into(),
+                    ..Default::default()
+                },
+            ],
+            loaded_at: Some(UNIX_EPOCH + Duration::from_millis(1798257113880)),
+            ..metadata()
+        })
+        .await
+        .unwrap();
+    let req = m.last();
+    assert_eq!(
+        (req.method.as_str(), req.path.as_str()),
+        ("POST", "/v1/amazon/metadata")
+    );
+    assert_eq!(
+        (req.header("x-api-key"), req.header("x-org-key")),
+        (Some("key"), Some("org"))
+    );
+    assert_eq!(
+        req.keys(),
+        keys(&[
+            "fields",
+            "loadedAt",
+            "pageUrl",
+            "referrer",
+            "script",
+            "scripts",
+            "session",
+            "timezone",
+            "userAgent"
+        ])
+    );
+    assert_eq!(
+        Value::from(req.json()),
+        json!({
+            "session": "acct-17", "userAgent": "UA", "timezone": "America/Los_Angeles",
+            "pageUrl": "https://www.example.com/ap/signin", "referrer": "https://www.example.com/", "script": "fwcim",
+            "scripts": {"urls": ["https://m.example.com/a.js"], "inlineHashes": [-314038750]},
+            "fields": [
+                {"id": "ap_email_login", "length": 16, "checksum": "616DF5A1"},
+                {"id": "ap_otp_code", "type": "tel", "length": 6},
+                {"id": "auth-credential-autofill-hint", "length": 0},
+            ],
+            "loadedAt": 1798257113880u64,
+        })
+    );
+    assert_eq!(
+        (out.metadata1.as_str(), out.wait_ms, out.session.as_str()),
+        ("ECdITeCs:abc", 4120, "acct-17")
+    );
+    assert_eq!(out.headers["sec-ch-ua-mobile"], "?0");
+}
+
+#[tokio::test]
+async fn metadata_sends_empty_lists_when_there_is_nothing() {
+    let m = replies(&[(200, METADATA)]).await;
+    client(&m).metadata(metadata()).await.unwrap();
+    let body = m.last().json();
+    assert_eq!(
+        m.last().keys(),
+        keys(&["fields", "pageUrl", "script", "scripts"])
+    );
+    assert_eq!(body["scripts"], json!({"urls": [], "inlineHashes": []}));
+    assert_eq!(body["fields"], json!([]));
+}
+
+#[tokio::test]
+async fn waf_sends_the_challenge_and_decodes_the_body_to_post() {
+    let m = replies(&[(200, WAF)]).await;
+    let out = client(&m).waf(waf()).await.unwrap();
+    let req = m.last();
+    assert_eq!(req.path, "/v1/amazon/waf");
+    assert_eq!(req.keys(), keys(&["goku", "inputs", "pageUrl", "script"]));
+    assert_eq!(
+        req.json()["goku"],
+        json!({"key": "k", "iv": "i", "context": "c"})
+    );
+    assert_eq!(req.json()["inputs"]["challenge"]["region"], "us-east-1");
+    assert_eq!(out.body, b"--x\r\n");
+    assert_eq!(
+        (out.path.as_str(), out.wait_ms, out.headers["dpr"].as_str()),
+        ("mp_verify", 900, "2")
+    );
+    assert_eq!(out.content_type, "multipart/form-data; boundary=x");
+}
+
+fn named(m: &Mock) -> Vec<String> {
+    m.requests()
+        .iter()
+        .map(|r| {
+            let body = r.json();
+            ["script", "scriptHash"]
+                .into_iter()
+                .filter(|k| body.contains_key(*k))
+                .collect::<Vec<_>>()
+                .join("+")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_script_is_sent_once_and_again_when_the_api_asks() {
+    let m = replies(&[
+        (200, METADATA),
+        (200, METADATA),
+        (422, REQUIRED),
+        (200, METADATA),
+    ])
+    .await;
+    // (a clone knows what its original sent)
+    let first = client(&m);
+    let second = first.clone();
+    first.metadata(metadata()).await.unwrap();
+    second.metadata(metadata()).await.unwrap();
+    first.metadata(metadata()).await.unwrap();
+    assert_eq!(named(&m), ["script", "scriptHash", "scriptHash", "script"]);
+    assert_eq!(
+        m.requests()[1].json()["scriptHash"],
+        amazon::script_hash("fwcim")
+    );
+}
+
+#[tokio::test]
+async fn script_required_is_retried_once_and_only_with_a_script_to_send() {
+    let hashed = |script: &str| WafInput {
+        script: script.into(),
+        script_hash: Some("ab".into()),
+        ..waf()
+    };
+    let m = replies(&[(422, REQUIRED), (200, WAF)]).await;
+    client(&m).waf(hashed("challenge")).await.unwrap();
+    assert_eq!(named(&m), ["scriptHash", "script"]);
+    for (input, sent) in [
+        (hashed(""), vec!["scriptHash"]),
+        (hashed("challenge"), vec!["scriptHash", "script"]),
+        (waf(), vec!["script"]),
+    ] {
+        let m = replies(&[(422, REQUIRED)]).await;
+        let err = client(&m).waf(input).await.unwrap_err();
+        assert!(err.is_script_required());
+        assert_eq!(named(&m), sent);
+    }
+}
+
+#[tokio::test]
+async fn a_large_script_is_compressed() {
+    let m = replies(&[(200, WAF)]).await;
+    client(&m)
+        .waf(WafInput {
+            script: "x".repeat(40 << 10),
+            ..waf()
+        })
+        .await
+        .unwrap();
+    assert_eq!(m.last().header("content-encoding"), Some("gzip"));
+}
+
+#[tokio::test]
+async fn missing_inputs_are_refused_before_the_call() {
+    let m = replies(&[(200, METADATA)]).await;
+    let c = client(&m);
+    for input in [
+        MetadataInput {
+            page_url: String::new(),
+            ..metadata()
+        },
+        MetadataInput {
+            script: String::new(),
+            ..metadata()
+        },
+    ] {
+        assert!(matches!(c.metadata(input).await, Err(Error::Input(_))));
+    }
+    for input in [
+        WafInput {
+            page_url: String::new(),
+            ..waf()
+        },
+        WafInput {
+            script: String::new(),
+            ..waf()
+        },
+        WafInput {
+            goku: Goku::default(),
+            ..waf()
+        },
+        WafInput {
+            inputs: String::new(),
+            ..waf()
+        },
+        WafInput {
+            inputs: "not JSON".into(),
+            ..waf()
+        },
+    ] {
+        assert!(matches!(c.waf(input).await, Err(Error::Input(_))));
+    }
+    assert_eq!(m.count(), 0);
+}
+
+#[tokio::test]
+async fn refusals() {
+    for (status, is) in [
+        (400, Error::is_bad_request as fn(&Error) -> bool),
+        (402, Error::is_insufficient_balance),
+        (403, Error::is_site_not_approved),
+        (429, Error::is_rate_limited),
+    ] {
+        let m = serve(move |_, _| reply(status, r#"{"error":"no"}"#)).await;
+        let err = client(&m).metadata(metadata()).await.unwrap_err();
+        assert!(is(&err), "{status}: {err}");
+        assert_eq!(err.to_string(), format!("HTTP {status}: no"));
+    }
+    let m = replies(&[(422, r#"{"error":"challenge_unsupported"}"#)]).await;
+    let err = client(&m).waf(waf()).await.unwrap_err();
+    assert!(err.is_challenge_unsupported() && !err.is_script_required());
+    let m = replies(&[(200, "{}")]).await;
+    assert!(matches!(
+        client(&m).metadata(metadata()).await,
+        Err(Error::Decode(_))
+    ));
+    assert!(matches!(client(&m).waf(waf()).await, Err(Error::Decode(_))));
+}
