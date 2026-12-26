@@ -90,11 +90,20 @@ test('rxc sends the page and reads where to go', async () => {
   await assert.rejects(amazon.rxc({ pageUrl: '', script: 'rx' }))
   await assert.rejects(amazon.rxc({ pageUrl: 'https://e/' }))
   assert.equal(srv.seen.length, 1)
+  // A page that runs the check itself sends its key and zone, and gets its cookie's value.
+  const value = await stub({ body: { value: 'AAB', waitMs: 1200, session: 'acct-17' } })
+  const cookie = await new Amazon({ endpoint: value.url }).rxc({
+    session: 'acct-17', userAgent: 'UA', timezone: 'America/Los_Angeles', ip: '203.0.113.1',
+    pageUrl: 'https://www.example.com/ax/claim', key: '9f3a01c2', script: 'rx',
+  })
+  assert.deepEqual(keys(value.seen[0].body), ['ip', 'key', 'pageUrl', 'script', 'session', 'timezone', 'userAgent'])
+  assert.equal(value.seen[0].body.key, '9f3a01c2')
+  assert.deepEqual(cookie, { value: 'AAB', waitMs: 1200, session: 'acct-17' })
   const changed = await stub({ status: 422, body: { error: 'script_unsupported' } })
   const err = await new Amazon({ endpoint: changed.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }).catch((e) => e)
   assert.ok(isScriptUnsupported(err) && !isScriptRequired(err))
-  const empty = await stub({ body: {} })
-  await assert.rejects(new Amazon({ endpoint: empty.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }), /without a url/)
+  const empty = await stub({ body: { waitMs: 1 } })
+  await assert.rejects(new Amazon({ endpoint: empty.url }).rxc({ pageUrl: 'https://e/', script: 'rx' }), /without a url or a value/)
 })
 
 const named = (body: object) => keys(body).filter((k) => k === 'script' || k === 'scriptHash').join('+')

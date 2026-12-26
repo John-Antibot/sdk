@@ -194,10 +194,38 @@ async fn rxc_sends_the_page_and_reads_where_to_go() {
         assert!(matches!(client(&m).rxc(input).await, Err(Error::Input(_))));
     }
     assert_eq!(m.count(), 1);
+    // A page that runs the check itself sends its key and zone, and gets its cookie's value.
+    let m = replies(&[(200, r#"{"value":"AAB","waitMs":1200,"session":"acct-17"}"#)]).await;
+    let cookie = client(&m)
+        .rxc(RxcInput {
+            timezone: Some("America/Los_Angeles".into()),
+            ip: Some("203.0.113.1".into()),
+            key: Some("9f3a01c2".into()),
+            ..rxc("https://www.example.com/ax/claim", "rx")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        m.last().keys(),
+        keys(&[
+            "ip",
+            "key",
+            "pageUrl",
+            "script",
+            "session",
+            "timezone",
+            "userAgent"
+        ])
+    );
+    assert_eq!(m.last().json()["key"], "9f3a01c2");
+    assert_eq!(
+        (cookie.value.as_str(), cookie.url.as_str(), cookie.wait_ms),
+        ("AAB", "", 1200)
+    );
     let m = replies(&[(422, r#"{"error":"script_unsupported"}"#)]).await;
     let err = client(&m).rxc(rxc("https://e/", "rx")).await.unwrap_err();
     assert!(err.is_script_unsupported() && !err.is_script_required());
-    let m = replies(&[(200, "{}")]).await;
+    let m = replies(&[(200, r#"{"waitMs":1}"#)]).await;
     assert!(matches!(
         client(&m).rxc(rxc("https://e/", "rx")).await,
         Err(Error::Decode(_))

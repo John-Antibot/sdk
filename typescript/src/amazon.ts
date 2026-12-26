@@ -98,20 +98,38 @@ export interface AmazonWafResult extends AmazonReply {
   body: Uint8Array<ArrayBuffer>
 }
 
+/**
+ * One run of Amazon's own browser check (window.rx). A new browser is sent through a page of its own (/nojavascript) before the
+ * sign-in form, and some pages run the check themselves and keep its answer in the cookie `rxc`.
+ */
 export interface AmazonRxcInput extends CallOptions {
   session?: string
   userAgent?: string
-  /** The URL of the check's page, with its `__rx_crp`, `__rx_csd` and `__rx_cbl`. */
+  /** The zone of the exit, or set `ip`, its address. For a page that runs the check itself. */
+  timezone?: string
+  ip?: string
+  /** The whole URL of the page. */
   pageUrl: string
-  /** The page's inline scripts. Keep it set: it is sent once, then only its hash. */
+  /**
+   * For a page that runs the check itself: rx.h(userAgent + window.rx.sid) as 8 hex digits, computed by you, so that the session
+   * id stays with you. Leave it out for /nojavascript.
+   */
+  key?: string
+  /**
+   * Every rx.ex64("…","load") call of the page, as written, in page order, joined by "\n", and nothing else of the page. Keep it
+   * set: it is sent once, then only its hash.
+   */
   script?: string
   scriptHash?: string
 }
 
+/** `url` for /nojavascript, `value` for a page that runs the check itself. */
 export interface AmazonRxcResult {
-  /** Where to go, with the check's page as Referer. */
-  url: string
-  /** How long after you loaded the check's page to go there. */
+  /** Where to go from /nojavascript, with that page as Referer. */
+  url?: string
+  /** The page's cookie `rxc` (path=/; max-age=86400, on the page's host). */
+  value?: string
+  /** How long after you loaded the page to go to `url` or to set `value`. */
   waitMs: number
   session: string
 }
@@ -130,12 +148,12 @@ export class Amazon {
     return this.#http.endpoint
   }
 
-  /** The URL that passes Amazon's own browser check. */
+  /** Amazon's own browser check: the URL that passes it, or the value of a page's `rxc` cookie. */
   async rxc(input: AmazonRxcInput): Promise<AmazonRxcResult> {
     const { script, scriptHash, signal, ...rest } = input ?? ({} as never)
     if (!rest.pageUrl || (!script && !scriptHash)) throw new Error('amazon: rxc needs pageUrl and script or scriptHash')
     const out = await this.#send<AmazonRxcResult>('rxc', rest, script, scriptHash, signal)
-    if (!out.url) throw new Error('amazon: the API answered without a url')
+    if (!out.url && !out.value) throw new Error('amazon: the API answered without a url or a value')
     return out
   }
 

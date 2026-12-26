@@ -72,16 +72,25 @@ def test_rxc(make):
     client = make(ja.Amazon, api)
     out = client.rxc(session="acct-17", user_agent="UA", page_url="https://www.example.com/nojavascript", script="rx")
     assert sorted(api.last.body) == ["pageUrl", "script", "session", "userAgent"]
-    assert out == amazon.RxcResult("https://www.example.com/next?__rxc=a", 300, "acct-17")
+    assert out == amazon.RxcResult(url="https://www.example.com/next?__rxc=a", wait_ms=300, session="acct-17")
     for args in ({"page_url": "", "script": "rx"}, {"page_url": "https://e/"}):
         with pytest.raises(ValueError):
             client.rxc(**args)
     assert len(api.seen) == 1
+    # A page that runs the check itself sends its key and zone, and gets its cookie's value.
+    api = API({RXC: {"value": "AAB", "waitMs": 1200, "session": "acct-17"}})
+    cookie = make(ja.Amazon, api).rxc(
+        session="acct-17", user_agent="UA", timezone="America/Los_Angeles", ip="203.0.113.1",
+        page_url="https://www.example.com/ax/claim", key="9f3a01c2", script="rx",
+    )
+    assert sorted(api.last.body) == ["ip", "key", "pageUrl", "script", "session", "timezone", "userAgent"]
+    assert api.last.body["key"] == "9f3a01c2"
+    assert cookie == amazon.RxcResult(value="AAB", wait_ms=1200, session="acct-17")
     with pytest.raises(ja.ApiError) as err:
         make(ja.Amazon, API({RXC: (422, {"error": "script_unsupported"})})).rxc(page_url="https://e/", script="rx")
     assert ja.is_script_unsupported(err.value) and not ja.is_script_required(err.value)
-    with pytest.raises(ValueError, match="without a url"):
-        make(ja.Amazon, API({RXC: {}})).rxc(page_url="https://e/", script="rx")
+    with pytest.raises(ValueError, match="without a url or a value"):
+        make(ja.Amazon, API({RXC: {"waitMs": 1}})).rxc(page_url="https://e/", script="rx")
 
 
 def _named(api: API) -> List[str]:

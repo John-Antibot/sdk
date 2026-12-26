@@ -198,28 +198,39 @@ pub struct WafResult {
     pub headers: BTreeMap<String, String>,
 }
 
-/// One pass of Amazon's own browser check, the page a new browser is sent through before the sign-in form.
+/// One run of Amazon's own browser check (`window.rx`). A new browser is sent through a page of its own (`/nojavascript`) before
+/// the sign-in form, and some pages run the check themselves and keep its answer in the cookie `rxc`.
 #[derive(Debug, Clone, Default)]
 pub struct RxcInput {
     /// As [`MetadataInput::session`].
     pub session: Option<String>,
     /// The browser you fetch and post as.
     pub user_agent: Option<String>,
-    /// The URL of the check's page, with its `__rx_crp`, `__rx_csd` and `__rx_cbl`.
+    /// The zone of the exit, or set `ip`. For a page that runs the check itself.
+    pub timezone: Option<String>,
+    /// The exit's address.
+    pub ip: Option<String>,
+    /// The whole URL of the page.
     pub page_url: String,
-    /// The page's inline scripts. Keep it set: it is sent once, then only its hash.
+    /// For a page that runs the check itself: `rx.h(userAgent + window.rx.sid)` as 8 hex digits, computed by you, so that the
+    /// session id stays with you. `None` for `/nojavascript`.
+    pub key: Option<String>,
+    /// Every `rx.ex64("…","load")` call of the page, as written, in page order, joined by `"\n"`, and nothing else of the page.
+    /// Keep it set: it is sent once, then only its hash.
     pub script: String,
     /// Sent in place of `script` when set.
     pub script_hash: Option<String>,
 }
 
-/// The answer of Amazon's own browser check.
+/// `url` for `/nojavascript`, `value` for a page that runs the check itself; the other is empty.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RxcResult {
-    /// Where to go, with the check's page as Referer.
+    /// Where to go from `/nojavascript`, with that page as Referer.
     pub url: String,
-    /// How long after you loaded the check's page to go there.
+    /// The page's cookie `rxc` (`path=/; max-age=86400`, on the page's host).
+    pub value: String,
+    /// How long after you loaded the page to go to `url` or to set `value`.
     pub wait_ms: u64,
     /// The machine the answer was made as.
     pub session: String,
@@ -253,7 +264,7 @@ impl Client {
         &self.core.endpoint
     }
 
-    /// The URL that passes Amazon's own browser check.
+    /// Amazon's own browser check: the URL that passes it, or the value of a page's `rxc` cookie.
     pub async fn rxc(&self, input: RxcInput) -> Result<RxcResult> {
         if input.page_url.is_empty() || (input.script.is_empty() && is_blank(&input.script_hash)) {
             return Err(Error::Input(
@@ -263,13 +274,16 @@ impl Client {
         let mut body = Map::new();
         put(&mut body, "session", input.session.as_deref());
         put(&mut body, "userAgent", input.user_agent.as_deref());
+        put(&mut body, "timezone", input.timezone.as_deref());
+        put(&mut body, "ip", input.ip.as_deref());
         put(&mut body, "pageUrl", Some(&input.page_url));
+        put(&mut body, "key", input.key.as_deref());
         let out: RxcResult = self
             .send("/rxc", body, &input.script, input.script_hash.as_deref())
             .await?;
-        if out.url.is_empty() {
+        if out.url.is_empty() && out.value.is_empty() {
             return Err(Error::Decode(
-                "amazon: the API answered without a url".into(),
+                "amazon: the API answered without a url or a value".into(),
             ));
         }
         Ok(out)

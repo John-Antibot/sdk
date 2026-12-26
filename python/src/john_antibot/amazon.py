@@ -92,11 +92,13 @@ class WafResult:
 
 @dataclass
 class RxcResult:
-    """The answer of Amazon's own browser check."""
+    """The answer of Amazon's own browser check: url for /nojavascript, value for a page that runs the check itself."""
 
-    # Where to go, with the check's page as Referer.
-    url: str
-    # How long after you loaded the check's page to go there.
+    # Where to go from /nojavascript, with that page as Referer.
+    url: str = ""
+    # The page's cookie rxc (path=/; max-age=86400, on the page's host).
+    value: str = ""
+    # How long after you loaded the page to go to url or to set value.
     wait_ms: int = 0
     session: str = ""
 
@@ -173,13 +175,17 @@ def _waf(
     )
 
 
-def _rxc(held: Set[str], *, page_url: str, script: str, script_hash: str, session: str, user_agent: str) -> Op[RxcResult]:
+def _rxc(
+    held: Set[str], *, page_url: str, script: str, script_hash: str, key: str, session: str, user_agent: str, timezone: str, ip: str,
+) -> Op[RxcResult]:
     if not page_url or not (script or script_hash):
         raise ValueError("amazon: rxc needs page_url and script or script_hash")
-    data = yield from _post("rxc", {"session": session, "userAgent": user_agent, "pageUrl": page_url}, script, script_hash, held)
-    if not _text(data, "url"):
-        raise ValueError("amazon: the API answered without a url")
-    return RxcResult(url=_text(data, "url"), wait_ms=_number(data, "waitMs"), session=_text(data, "session"))
+    data = yield from _post("rxc", {
+        "session": session, "userAgent": user_agent, "timezone": timezone, "ip": ip, "pageUrl": page_url, "key": key,
+    }, script, script_hash, held)
+    if not _text(data, "url") and not _text(data, "value"):
+        raise ValueError("amazon: the API answered without a url or a value")
+    return RxcResult(url=_text(data, "url"), value=_text(data, "value"), wait_ms=_number(data, "waitMs"), session=_text(data, "session"))
 
 
 class _Held:
@@ -200,11 +206,17 @@ class Amazon(_Held, _Sync):
     _default_timeout = 60.0
 
     def rxc(
-        self, *, page_url: str, script: str = "", script_hash: str = "", session: str = "", user_agent: str = "",
+        self, *, page_url: str, script: str = "", script_hash: str = "", key: str = "", session: str = "", user_agent: str = "",
+        timezone: str = "", ip: str = "",
     ) -> RxcResult:
-        """The URL that passes Amazon's own browser check. page_url is the check's page, script its inline scripts."""
+        """Amazon's own browser check: the url that passes it, or the value of a page's rxc cookie.
+
+        script is every rx.ex64("...","load") call of the page, joined by "\\n". For a page that runs the check itself, pass key,
+        rx.h(user_agent + window.rx.sid) as 8 hex digits, computed by you, and timezone or ip.
+        """
         return self._run(_rxc(
-            self._held, page_url=page_url, script=script, script_hash=script_hash, session=session, user_agent=user_agent,
+            self._held, page_url=page_url, script=script, script_hash=script_hash, key=key, session=session, user_agent=user_agent,
+            timezone=timezone, ip=ip,
         ))
 
     def metadata(
@@ -236,10 +248,12 @@ class AsyncAmazon(_Held, _Async):
     _default_timeout = 60.0
 
     async def rxc(
-        self, *, page_url: str, script: str = "", script_hash: str = "", session: str = "", user_agent: str = "",
+        self, *, page_url: str, script: str = "", script_hash: str = "", key: str = "", session: str = "", user_agent: str = "",
+        timezone: str = "", ip: str = "",
     ) -> RxcResult:
         return await self._run(_rxc(
-            self._held, page_url=page_url, script=script, script_hash=script_hash, session=session, user_agent=user_agent,
+            self._held, page_url=page_url, script=script, script_hash=script_hash, key=key, session=session, user_agent=user_agent,
+            timezone=timezone, ip=ip,
         ))
 
     async def metadata(
