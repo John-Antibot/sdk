@@ -15,7 +15,7 @@ Python 3.9+. One dependency, `httpx`. Typed.
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
-| `Amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
+| `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `api_key`, and optionally `endpoint` (default `https://antibot.johnavenue.com`), `timeout` (seconds per HTTP call) and `http_client` (your own `httpx.Client`). Each is a context manager. Software you distribute under an organization also passes `org_key` (sent as `x-org-key`) next to each user's own `api_key`.
@@ -260,7 +260,7 @@ In asyncio, `await asyncio.to_thread(challenge.solve, sec_cpt)`. A challenge tha
 
 ## Amazon
 
-Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
 
 ```python
 from john_antibot import Amazon
@@ -276,6 +276,10 @@ waf = amazon.waf(
 # Wait waf.wait_ms, then POST waf.body with waf.content_type to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
 # The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
 
+# The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
+rx = amazon.rxc(session=waf.session, user_agent=user_agent, page_url=check_url, script=inline_scripts)
+# Wait rx.wait_ms after you loaded that page, then GET rx.url with it as the Referer.
+
 # Every post of a sign-in form takes a new metadata1.
 form = amazon.metadata(
     session=waf.session, user_agent=user_agent, timezone=zone, page_url=sign_in_url,
@@ -290,7 +294,7 @@ form = amazon.metadata(
 - The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
 - Keep passing `script`. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
-- `is_challenge_unsupported(err)`: AWS WAF asked for a kind of challenge the API does not answer (`422`, free).
+- `is_script_unsupported(err)`: Amazon changed a script and the API cannot read it. `is_challenge_unsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
 ## Account
 
@@ -316,7 +320,7 @@ A key that is not metered has no account: `balance.metered` is `False` and `bala
 | `TimeoutError` | `max_wait` passed. The job runs on: `job(id)` reads it. |
 | `httpx.HTTPError` | The network, or `timeout` of one HTTP call. |
 
-Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`, `is_script_required`, `is_challenge_unsupported`) is imported from `john_antibot` and takes the exception.
+Every check (`is_hardblock`, `is_puzzle_unsupported`, `is_rate_limited`, `is_declined`, `is_rotating_proxy`, `is_no_challenge`, `is_insufficient_balance`, `is_site_not_approved`, `is_bad_request`, `is_bad_key`, `is_script_required`, `is_script_unsupported`, `is_challenge_unsupported`) is imported from `john_antibot` and takes the exception.
 
 ## Async
 

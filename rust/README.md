@@ -17,7 +17,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
-| `amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
+| `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -282,7 +282,7 @@ let next = challenge.next_round(&reply); // the POST's reply: a new token is ano
 
 ## Amazon
 
-Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
 
 ```rust
 use john_antibot::amazon;
@@ -302,6 +302,18 @@ let waf = am
     .await?;
 // Wait waf.wait_ms, then POST waf.body with waf.content_type to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
 // The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
+
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
+let rx = am
+    .rxc(amazon::RxcInput {
+        session: Some(waf.session.clone()),
+        user_agent: Some(user_agent.clone()),
+        page_url: check_url,
+        script: inline_scripts,
+        ..Default::default()
+    })
+    .await?;
+// Wait rx.wait_ms after you loaded that page, then GET rx.url with it as the Referer.
 
 // Every post of a sign-in form takes a new metadata1.
 let form = am
@@ -334,7 +346,7 @@ let form = am
 - The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
 - Keep `script` set. It is sent once, then only its hash (a clone of the client knows what was sent). When the API answers `422 script_required` (free) the client sends it again.
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
-- `err.is_challenge_unsupported()`: AWS WAF asked for a kind of challenge the API does not answer (`422`, free).
+- `err.is_script_unsupported()`: Amazon changed a script and the API cannot read it. `err.is_challenge_unsupported()`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
 ## Account
 

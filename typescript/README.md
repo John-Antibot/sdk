@@ -13,7 +13,7 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.13.0/john-a
 | `Recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
-| `Amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
+| `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai and Amazon 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
@@ -241,7 +241,7 @@ const next = challenge.nextRound(reply) // the POST's reply: a new token is anot
 
 ## Amazon
 
-Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
 
 ```ts
 import { Amazon } from '@john-antibot/sdk'
@@ -252,6 +252,10 @@ const amazon = new Amazon({ apiKey: process.env.JOHNANTIBOT_API_KEY })
 const waf = await amazon.waf({ userAgent, timezone, pageUrl: 'https://www.amazon.com/', goku, script: challengeJs, inputs })
 // Wait waf.waitMs, then POST waf.body with waf.contentType to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
 // The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
+
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
+const rx = await amazon.rxc({ session: waf.session, userAgent, pageUrl: checkUrl, script: inlineScripts })
+// Wait rx.waitMs after you loaded that page, then GET rx.url with it as the Referer.
 
 // Every post of a sign-in form takes a new metadata1.
 const form = await amazon.metadata({
@@ -267,7 +271,7 @@ const form = await amazon.metadata({
 - The same `session` is the same machine: keep one per account. `timezone` is the zone of your proxy, or give `ip`, its address.
 - Keep `script` set. It is sent once, then only its hash. When the API answers `422 script_required` (free) the client sends it again.
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
-- `isChallengeUnsupported(err)`: AWS WAF asked for a kind of challenge the API does not answer (`422`, free).
+- `isScriptUnsupported(err)`: Amazon changed a script and the API cannot read it. `isChallengeUnsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
 ## Account
 
@@ -326,12 +330,13 @@ new Akamai(options)
 parseSecChallenge(body) → SecChallenge { solve(secCpt, { signal? }), nextRound(reply) }
 parseSensorScript / parseSbsdScript / parsePixel (html, pageUrl); parsePixelScriptVar(script); scriptHash(script)
 new Amazon(options)
+  .rxc(input) → { url, waitMs, session }
   .waf(input) → { path, contentType, body, waitMs, session, headers }
   .metadata(input) → { metadata1, waitMs, session, headers }
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
 ApiError { status, message, hardblock }; JobError { id, state, message, retry }
 isHardblock, isPuzzleUnsupported, isRateLimited, isDeclined, isRotatingProxy, isNoChallenge,
-isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey, isScriptRequired, isChallengeUnsupported (err) → boolean
+isInsufficientBalance, isSiteNotApproved, isBadRequest, isBadKey, isScriptRequired, isScriptUnsupported, isChallengeUnsupported (err) → boolean
 ```
 
 ## Development

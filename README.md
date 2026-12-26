@@ -20,7 +20,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `recaptcha` | reCAPTCHA v3 tokens, classic and Enterprise, as jobs on our side through your proxy. |
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
-| `amazon` | Amazon's sign-in: `metadata1` and the answer to the AWS WAF challenge. |
+| `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -264,7 +264,7 @@ Sensor, SBSD, telemetry and pixel calls are charged, and the price is returned w
 
 ## Amazon
 
-Your client makes every request to Amazon and reads its pages; we compute the two things a sign-in needs from us: the answer to the AWS WAF challenge and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
+Your client makes every request to Amazon and reads its pages; we compute what a sign-in needs from us: the answers to Amazon's two browser checks (RXC, and AWS WAF's challenge) and the form's `metadata1`. Your password, 2FA key and email are never sent to us. [What you read from the page](https://antibot.johnavenue.com/#/docs/amazon?section=what-you-read-from-the-page).
 
 ```go
 am, _ := amazon.New(amazon.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
@@ -280,6 +280,10 @@ waf, err := am.WAF(ctx, amazon.WAFInput{
 })
 // Wait waf.WaitMs, then POST waf.Body with waf.ContentType to <directory of challenge.js>/<waf.Path>?region=<inputs.challenge.region>.
 // The reply's token is the cookie aws-waf-token: set it and load the page again. A reply with inputs instead is another round.
+
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
+rx, err := am.RXC(ctx, amazon.RXCInput{Session: waf.Session, UserAgent: userAgent, PageURL: checkURL, Script: inlineScripts})
+// Wait rx.WaitMs after you loaded that page, then GET rx.URL with it as the Referer.
 
 // On the sign-in page, every post of the form takes a new metadata1.
 res, err := am.Metadata(ctx, amazon.MetadataInput{
@@ -307,7 +311,8 @@ The price is charged when the request is sent and returned if it fails. A non-20
 | Check | Meaning |
 |---|---|
 | `amazon.IsScriptRequired(err)` | The API does not hold the script you named (`422`). Free. Send `Script`. |
-| `IsChallengeUnsupported` | AWS WAF asked for a kind of challenge the API does not answer (`422`). Free. |
+| `IsScriptUnsupported` | Amazon changed a script and the API cannot read it (`422`). Free. Do not send it again. |
+| `IsChallengeUnsupported` | Amazon asked for a kind of challenge the API does not answer (`422`). Free. |
 | `IsInsufficientBalance` | The balance is below the price. |
 | `IsSiteNotApproved` | The site is not approved for your key. |
 | `IsRateLimited` | `429`: wait, then try again. |
