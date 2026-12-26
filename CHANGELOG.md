@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0 — 2026-12-26
+
+### Added
+
+- **Amazon** (Go, TypeScript, Python, Rust): `rxc` can give a page's second cookie, `cmc`, in the same call. You pass a key made
+  from the session id, the page's request id and type; the request id and the cookie you hold are not sent.
+- **Amazon**: a page that sets no `rxc` (the order list) is answered instead of refused; the result says so (`NoValue`).
+
 ## 0.13.0 — 2026-12-25
 
 ### Added

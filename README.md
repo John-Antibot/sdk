@@ -5,9 +5,9 @@ Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudfl
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.13.0/john-antibot-sdk-0.13.0.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.13.0#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.13.0` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.14.0/john-antibot-sdk-0.14.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.14.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.14.0` | [rust](rust) |
 
 # Go
 
@@ -285,6 +285,18 @@ waf, err := am.WAF(ctx, amazon.WAFInput{
 rx, err := am.RXC(ctx, amazon.RXCInput{Session: waf.Session, UserAgent: userAgent, PageURL: checkURL, Script: rxCalls})
 // Wait rx.WaitMs after you loaded that page, then GET rx.URL with it as the Referer.
 // Pages that run the check themselves (home, /ap/signin, /ax/claim) take Key and Timezone too, and get rx.Value: their cookie rxc.
+// A page that loads LatencyInteractiveAsset keeps a second cookie, cmc. Ask for it in the same call:
+rx, err = am.RXC(ctx, amazon.RXCInput{
+	Session: waf.Session, UserAgent: userAgent, Timezone: "America/Los_Angeles", PageURL: pageURL, Script: rxCalls,
+	Key: rxKey, // rx.h(userAgent + window.rx.sid)
+	CMC: &amazon.CMC{
+		Key:       cmcKey,   // rx.h("<NONE>" + window.ue.sid), 8 hex digits
+		RequestID: ueID,     // the page's ue_id; stays with you
+		PageType:  ueType,   // the page's ue_pty
+		Previous:  cmc,      // the cmc you hold; stays with you
+	},
+})
+// Set rxc to rx.Value (unless rx.NoValue) and cmc to rx.CMC, then send your next request rx.WaitMs after you loaded the page.
 
 // On the sign-in page, every post of the form takes a new metadata1.
 res, err := am.Metadata(ctx, amazon.MetadataInput{
@@ -304,6 +316,7 @@ res, err := am.Metadata(ctx, amazon.MetadataInput{
 - **Session.** The same `Session` is the same machine. Keep one per account and send the result's `Session` in the next call.
 - **Keep `Script` set.** It is sent once, then only its hash (`amazon.ScriptHash`). When the API no longer holds it, it answers `422 script_required`, which is free, and the client sends the call again with it.
 - **Client hints.** `Headers` of a result are those of its machine: send Amazon the ones its `accept-ch` asked for.
+- **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `OpenMs` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`NoValue`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 
 ### Billing and errors
 

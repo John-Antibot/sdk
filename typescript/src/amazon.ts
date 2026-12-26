@@ -121,6 +121,25 @@ export interface AmazonRxcInput extends CallOptions {
    */
   script?: string
   scriptHash?: string
+  /** Asks for the page's cookie `cmc` too: for a page that loads LatencyInteractiveAsset. */
+  cmc?: AmazonCmcInput
+}
+
+/**
+ * A page whose cookie `cmc` you want: what Amazon's latency script keeps of the visitor's mouse, clicks and scrolling on it.
+ * Set the result's `cmc` with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
+ */
+export interface AmazonCmcInput {
+  /** rx.h("<NONE>" + window.ue.sid) as 8 hex digits, computed by you. */
+  key: string
+  /** The page's `ue_id`, 20 characters. It is not sent: the client puts it into the cookie. */
+  requestId: string
+  /** The page's `ue_pty`. */
+  pageType?: string
+  /** How long after loading the page you will send your next request. Left out: a few seconds, see the result's `waitMs`. */
+  openMs?: number
+  /** The `cmc` you hold. It is not sent; the result keeps it when the page would not rewrite it. */
+  previous?: string
 }
 
 /** `url` for /nojavascript, `value` for a page that runs the check itself. */
@@ -129,7 +148,11 @@ export interface AmazonRxcResult {
   url?: string
   /** The page's cookie `rxc` (path=/; max-age=86400, on the page's host). */
   value?: string
-  /** How long after you loaded the page to go to `url` or to set `value`. */
+  /** The page sets no cookie `rxc` (Amazon's order list). */
+  noValue?: boolean
+  /** The cookie `cmc` to hold when you leave the page, when you asked: a new one, or the `previous` you gave. */
+  cmc?: string
+  /** How long after you loaded the page to go to `url`, to set `value` or to send your next request. */
   waitMs: number
   session: string
 }
@@ -150,10 +173,14 @@ export class Amazon {
 
   /** Amazon's own browser check: the URL that passes it, or the value of a page's `rxc` cookie. */
   async rxc(input: AmazonRxcInput): Promise<AmazonRxcResult> {
-    const { script, scriptHash, signal, ...rest } = input ?? ({} as never)
+    const { script, scriptHash, signal, cmc, ...rest } = input ?? ({} as never)
     if (!rest.pageUrl || (!script && !scriptHash)) throw new Error('amazon: rxc needs pageUrl and script or scriptHash')
-    const out = await this.#send<AmazonRxcResult>('rxc', rest, script, scriptHash, signal)
-    if (!out.url && !out.value) throw new Error('amazon: the API answered without a url or a value')
+    if (cmc && cmc.requestId?.length !== 20) throw new Error("amazon: rxc needs the page's request id (ue_id), 20 characters, for its cmc")
+    // The request id and the cookie held stay here.
+    const page = cmc && { key: cmc.key, pageType: cmc.pageType || undefined, openMs: cmc.openMs || undefined, had: !!cmc.previous || undefined }
+    const out = await this.#send<AmazonRxcResult>('rxc', { ...rest, cmc: page }, script, scriptHash, signal)
+    if (!out.url && !out.value && !out.noValue) throw new Error('amazon: the API answered without a url or a value')
+    if (cmc) out.cmc = out.cmc ? withRequestId(out.cmc, cmc.requestId) : cmc.previous
     return out
   }
 
@@ -203,3 +230,11 @@ export class Amazon {
 }
 
 const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+
+/** A cmc with the page's request id put into the 20 bytes the API left blank, after the time and "1|". */
+function withRequestId(cmc: string, requestId: string): string {
+  const bytes = fromBase64(cmc)
+  if (bytes.length < 26) throw new Error('amazon: the API answered with a cmc that is none')
+  for (let i = 0; i < 20; i++) bytes[6 + i] = bytes[6 + i]! ^ requestId.charCodeAt(i)
+  return btoa(String.fromCharCode(...bytes))
+}

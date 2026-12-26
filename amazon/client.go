@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -124,17 +125,37 @@ func (c *Client) WAF(ctx context.Context, in WAFInput) (*WAFResult, error) {
 	return &out, nil
 }
 
-// RXC answers Amazon's own browser check: the URL that passes it, or the value of a page's rxc cookie.
+// requestIDLength is that of a page's ue_id, which goes at byte 6 of a cmc: after the time and "1|".
+const requestIDLength = 20
+
+// RXC answers Amazon's own browser check: the URL that passes it, or the value of a page's rxc cookie, and its cmc if asked.
 func (c *Client) RXC(ctx context.Context, in RXCInput) (*RXCResult, error) {
 	if in.PageURL == "" || in.Script == "" && in.ScriptHash == "" {
 		return nil, errors.New("amazon: rxc needs pageUrl and script or scriptHash")
+	}
+	if in.CMC != nil && len(in.CMC.RequestID) != requestIDLength {
+		return nil, errors.New("amazon: rxc needs the page's request id (ue_id), 20 characters, for its cmc")
 	}
 	var out RXCResult
 	if err := c.send(ctx, "/rxc", &in, &in.Script, &in.ScriptHash, &out); err != nil {
 		return nil, err
 	}
-	if out.URL == "" && out.Value == "" {
+	if out.URL == "" && out.Value == "" && !out.NoValue {
 		return nil, errors.New("amazon: the API answered without a url or a value")
+	}
+	if in.CMC != nil {
+		if out.CMC == "" {
+			out.CMC = in.CMC.Previous
+		} else {
+			value, err := base64.StdEncoding.DecodeString(out.CMC)
+			if err != nil || len(value) < 6+requestIDLength {
+				return nil, errors.New("amazon: the API answered with a cmc that is none")
+			}
+			for i := range requestIDLength { // the API left these blank
+				value[6+i] ^= in.CMC.RequestID[i]
+			}
+			out.CMC = base64.StdEncoding.EncodeToString(value)
+		}
 	}
 	return &out, nil
 }

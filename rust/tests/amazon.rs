@@ -2,9 +2,10 @@ mod common;
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use base64::Engine as _;
 use common::{Mock, keys, reply, serve};
 use john_antibot::Error;
-use john_antibot::amazon::{self, Field, Goku, MetadataInput, RxcInput, Scripts, WafInput};
+use john_antibot::amazon::{self, Cmc, Field, Goku, MetadataInput, RxcInput, Scripts, WafInput};
 use serde_json::{Value, json};
 
 const METADATA: &str = r#"{"metadata1":"ECdITeCs:abc","waitMs":4120,"session":"acct-17","headers":{"sec-ch-ua-mobile":"?0"}}"#;
@@ -230,6 +231,58 @@ async fn rxc_sends_the_page_and_reads_where_to_go() {
         client(&m).rxc(rxc("https://e/", "rx")).await,
         Err(Error::Decode(_))
     ));
+}
+
+#[tokio::test]
+async fn rxc_with_cmc_keeps_the_request_id_and_the_held_cmc_here() {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let rid = "ABCDEFGHIJ0123456789";
+    let blank = engine.encode(format!("time1|{}|rest", "\0".repeat(20)));
+    let reply = format!(r#"{{"value":"AAB","cmc":"{blank}","waitMs":4000,"session":"s"}}"#);
+    let m = serve(move |_, _| common::reply(200, &reply)).await;
+    let input = |cmc: Cmc| RxcInput {
+        page_url: "https://e/".into(),
+        script: "rx".into(),
+        cmc: Some(cmc),
+        ..Default::default()
+    };
+    let page = Cmc {
+        key: "9f3a01c2".into(),
+        request_id: rid.into(),
+        page_type: "Detail".into(),
+        open_ms: 4000,
+        previous: "held".into(),
+    };
+    let out = client(&m).rxc(input(page.clone())).await.unwrap();
+    assert_eq!(
+        m.last().json()["cmc"],
+        json!({"key": "9f3a01c2", "pageType": "Detail", "openMs": 4000, "had": true})
+    );
+    assert_eq!(out.cmc, engine.encode(format!("time1|{rid}|rest")));
+    // The order list sets no rxc, and a page left at once keeps the cmc held.
+    let m = replies(&[(200, r#"{"noValue":true,"waitMs":900,"session":"s"}"#)]).await;
+    let out = client(&m)
+        .rxc(input(Cmc {
+            page_type: String::new(),
+            open_ms: 0,
+            ..page.clone()
+        }))
+        .await
+        .unwrap();
+    assert_eq!((out.cmc.as_str(), out.no_value), ("held", true));
+    assert_eq!(
+        m.last().json()["cmc"],
+        json!({"key": "9f3a01c2", "had": true})
+    );
+    let short = Cmc {
+        request_id: "short".into(),
+        ..page
+    };
+    assert!(matches!(
+        client(&m).rxc(input(short)).await,
+        Err(Error::Input(_))
+    ));
+    assert_eq!(m.count(), 1);
 }
 
 fn named(m: &Mock) -> Vec<String> {
