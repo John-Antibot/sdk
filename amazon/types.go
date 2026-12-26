@@ -99,25 +99,35 @@ type WAFResult struct {
 	Headers map[string]string `json:"headers"`
 }
 
-// RXCInput describes one pass of Amazon's own browser check, the page a new browser is sent through before the sign-in form.
+// RXCInput describes one run of Amazon's own browser check (window.rx). A new browser is sent through a page of its own
+// (/nojavascript) before the sign-in form, and some pages run the check themselves and keep its answer in the cookie rxc.
 type RXCInput struct {
 	// Session is the machine, as in MetadataInput.
 	Session string `json:"session,omitempty"`
 	// UserAgent is the browser you fetch and post as.
 	UserAgent string `json:"userAgent,omitempty"`
-	// PageURL is the URL of the check's page, with its __rx_crp, __rx_csd and __rx_cbl.
+	// Timezone is the zone of the exit, or set IP, its address. For a page that runs the check itself.
+	Timezone string `json:"timezone,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	// PageURL is the whole URL of the page.
 	PageURL string `json:"pageUrl"`
-	// Script is the page's inline scripts. Keep it set: it is sent once, and then only its hash until the API asks for it again.
+	// Key, for a page that runs the check itself: rx.h(userAgent + window.rx.sid) as 8 hex digits, computed by you, so that the
+	// session id stays with you. Empty for /nojavascript.
+	Key string `json:"key,omitempty"`
+	// Script is every rx.ex64("…","load") call of the page, as written, in page order, joined by "\n", and nothing else of the
+	// page. Keep it set: it is sent once, and then only its hash until the API asks for it again.
 	Script string `json:"script,omitempty"`
 	// ScriptHash, when set, is sent in place of Script (see the ScriptHash function).
 	ScriptHash string `json:"scriptHash,omitempty"`
 }
 
-// RXCResult is the answer of an RXC call.
+// RXCResult is the answer of an RXC call: URL for /nojavascript, Value for a page that runs the check itself.
 type RXCResult struct {
-	// URL is where to go, with the check's page as Referer.
+	// URL is where to go from /nojavascript, with that page as Referer.
 	URL string `json:"url"`
-	// WaitMs is how long after you loaded the check's page to go there.
+	// Value is the page's cookie rxc (path=/; max-age=86400, on the page's host).
+	Value string `json:"value"`
+	// WaitMs is how long after you loaded the page to go to URL or to set Value.
 	WaitMs  int    `json:"waitMs"`
 	Session string `json:"session"`
 }

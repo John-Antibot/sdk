@@ -155,11 +155,27 @@ func TestRXC(t *testing.T) {
 			t.Fatalf("rxc %+v passed", in)
 		}
 	}
+	// A page that runs the check itself sends its key and zone, and gets its cookie's value.
+	client, calls = stub(t, reply{200, `{"value":"AAB","waitMs":1200,"session":"acct-17"}`})
+	out, err = client.RXC(ctx, RXCInput{
+		Session: "acct-17", UserAgent: "UA", Timezone: "America/Los_Angeles", IP: "203.0.113.1",
+		PageURL: "https://www.example.com/ax/claim", Key: "9f3a01c2", Script: "rx",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = (*calls)[0]
+	if want := []string{"ip", "key", "pageUrl", "script", "session", "timezone", "userAgent"}; !reflect.DeepEqual(keys(got.body), want) {
+		t.Fatalf("call = %v", keys(got.body))
+	}
+	if string(got.body["key"]) != `"9f3a01c2"` || *out != (RXCResult{Value: "AAB", WaitMs: 1200, Session: "acct-17"}) {
+		t.Fatalf("key = %s result = %+v", got.body["key"], out)
+	}
 	client, _ = stub(t, reply{422, `{"error":"script_unsupported"}`})
 	if _, err := client.RXC(ctx, RXCInput{PageURL: "https://e/", Script: "rx"}); !IsScriptUnsupported(err) || IsScriptRequired(err) {
 		t.Fatalf("err = %v", err)
 	}
-	client, _ = stub(t, reply{200, `{}`})
+	client, _ = stub(t, reply{200, `{"waitMs":1}`})
 	if _, err := client.RXC(ctx, RXCInput{PageURL: "https://e/", Script: "rx"}); err == nil {
 		t.Fatal("an empty answer passed")
 	}

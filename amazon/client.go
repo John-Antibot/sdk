@@ -124,7 +124,7 @@ func (c *Client) WAF(ctx context.Context, in WAFInput) (*WAFResult, error) {
 	return &out, nil
 }
 
-// RXC returns the URL that passes Amazon's own browser check.
+// RXC answers Amazon's own browser check: the URL that passes it, or the value of a page's rxc cookie.
 func (c *Client) RXC(ctx context.Context, in RXCInput) (*RXCResult, error) {
 	if in.PageURL == "" || in.Script == "" && in.ScriptHash == "" {
 		return nil, errors.New("amazon: rxc needs pageUrl and script or scriptHash")
@@ -133,8 +133,8 @@ func (c *Client) RXC(ctx context.Context, in RXCInput) (*RXCResult, error) {
 	if err := c.send(ctx, "/rxc", &in, &in.Script, &in.ScriptHash, &out); err != nil {
 		return nil, err
 	}
-	if out.URL == "" {
-		return nil, errors.New("amazon: the API answered without a url")
+	if out.URL == "" && out.Value == "" {
+		return nil, errors.New("amazon: the API answered without a url or a value")
 	}
 	return &out, nil
 }
