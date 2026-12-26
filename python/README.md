@@ -276,9 +276,10 @@ waf = amazon.waf(
 # Wait waf.wait_ms, then POST waf.body with waf.content_type to <directory of challenge.js>/<waf.path>?region=<inputs.challenge.region>.
 # The reply's token is the cookie aws-waf-token. A reply with inputs instead is another round.
 
-# The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
-rx = amazon.rxc(session=waf.session, user_agent=user_agent, page_url=check_url, script=inline_scripts)
+# The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its rx.ex64 calls.
+rx = amazon.rxc(session=waf.session, user_agent=user_agent, page_url=check_url, script=rx_calls)
 # Wait rx.wait_ms after you loaded that page, then GET rx.url with it as the Referer.
+# Pages that run the check themselves (home, /ap/signin, /ax/claim) take key and timezone too, and get rx.value: their cookie rxc.
 
 # Every post of a sign-in form takes a new metadata1.
 form = amazon.metadata(

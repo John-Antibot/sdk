@@ -281,9 +281,10 @@ waf, err := am.WAF(ctx, amazon.WAFInput{
 // Wait waf.WaitMs, then POST waf.Body with waf.ContentType to <directory of challenge.js>/<waf.Path>?region=<inputs.challenge.region>.
 // The reply's token is the cookie aws-waf-token: set it and load the page again. A reply with inputs instead is another round.
 
-// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its inline scripts.
-rx, err := am.RXC(ctx, amazon.RXCInput{Session: waf.Session, UserAgent: userAgent, PageURL: checkURL, Script: inlineScripts})
+// The sign-in URL sends a new browser to a check of Amazon's own (/nojavascript). From that page take its rx.ex64 calls.
+rx, err := am.RXC(ctx, amazon.RXCInput{Session: waf.Session, UserAgent: userAgent, PageURL: checkURL, Script: rxCalls})
 // Wait rx.WaitMs after you loaded that page, then GET rx.URL with it as the Referer.
+// Pages that run the check themselves (home, /ap/signin, /ax/claim) take Key and Timezone too, and get rx.Value: their cookie rxc.
 
 // On the sign-in page, every post of the form takes a new metadata1.
 res, err := am.Metadata(ctx, amazon.MetadataInput{
