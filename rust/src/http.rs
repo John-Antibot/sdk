@@ -24,6 +24,7 @@ pub struct Builder<C> {
     endpoint: Option<String>,
     timeout: Option<Duration>,
     http: Option<reqwest::Client>,
+    pub(crate) no_exit_zone: bool,
     _client: PhantomData<fn() -> C>,
 }
 
@@ -35,6 +36,7 @@ impl<C> Builder<C> {
             endpoint: None,
             timeout: None,
             http: None,
+            no_exit_zone: false,
             _client: PhantomData,
         }
     }
@@ -96,6 +98,7 @@ impl<C> Builder<C> {
             api_key: self.api_key,
             org_key: self.org_key,
             timeout: self.timeout.unwrap_or(default_timeout),
+            place_ips: !self.no_exit_zone,
         })
     }
 }
@@ -110,9 +113,27 @@ pub(crate) struct Core {
     api_key: String,
     org_key: Option<String>,
     timeout: Duration,
+    place_ips: bool,
 }
 
 impl Core {
+    /// The zone a call reports: the caller's, else that of the address the payload is posted from. A looked-up zone outside
+    /// `only` (when it names any) is not reported. `None` leaves the API to place the address.
+    pub(crate) async fn zone(
+        &self,
+        timezone: Option<&str>,
+        ip: &str,
+        only: &[&str],
+    ) -> Option<String> {
+        match timezone.filter(|t| !t.is_empty()) {
+            Some(t) => Some(t.to_string()),
+            None if self.place_ips => crate::datadome::exit_zone(ip)
+                .await
+                .filter(|z| only.is_empty() || only.contains(&z.as_str())),
+            None => None,
+        }
+    }
+
     pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         self.call(Method::GET, path, None).await
     }
@@ -214,4 +235,36 @@ pub(crate) fn escape(s: &str, plus: bool) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn core(no_exit_zone: bool) -> Core {
+        let mut builder = Builder::<()>::new("key");
+        builder.no_exit_zone = no_exit_zone;
+        builder
+            .core("akamai", "/v1/akamai", Duration::from_secs(1))
+            .unwrap()
+    }
+
+    // The process's memory answers, so nothing leaves it.
+    #[tokio::test]
+    async fn a_call_reports_the_given_zone_else_that_of_its_ip() {
+        let addr = "93.0.0.77".parse().unwrap();
+        crate::datadome::exit_memory().learn(addr, Some("Europe/London".into()));
+        let on = core(false);
+        let zone = on.zone(None, "93.0.0.77", &[]).await;
+        assert_eq!(zone.as_deref(), Some("Europe/London"));
+        let given = on.zone(Some("Asia/Tokyo"), "93.0.0.77", &[]).await;
+        assert_eq!(given.as_deref(), Some("Asia/Tokyo"));
+        assert_eq!(on.zone(None, "10.0.0.1", &[]).await, None);
+        assert_eq!(core(true).zone(None, "93.0.0.77", &[]).await, None);
+        // A service that runs some zones only is not sent another one it did not ask for.
+        let only = ["America/Chicago"];
+        assert_eq!(on.zone(None, "93.0.0.77", &only).await, None);
+        let given = on.zone(Some("Asia/Tokyo"), "93.0.0.77", &only).await;
+        assert_eq!(given.as_deref(), Some("Asia/Tokyo"));
+    }
 }

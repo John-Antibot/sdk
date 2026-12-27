@@ -439,7 +439,7 @@ func TestEveryClientOfTheProcessSharesOneMemory(t *testing.T) {
 	}
 	cache := newExitZoneCache(64)
 	a.exits, b.exits = cache, cache
-	e := &exits{answer: map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}}
 	first := a.Session(Session{IP: "81.2.69.142"})
 	first.ResolveExit(context.Background(), e.get, "t-a")
 	second := b.Session(Session{IP: " ::ffff:81.2.69.142 "}) // the same address written another way
@@ -456,7 +456,7 @@ func TestEveryClientOfTheProcessSharesOneMemory(t *testing.T) {
 // the session when it changes exit.
 func TestTheMemoryIsPerAddressNotPerTransportOrSession(t *testing.T) {
 	cl, _ := newService(t)
-	e := &exits{answer: map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}}
 	for i, key := range []any{"proxy-1", "proxy-2", nil, 42} {
 		s := cl.Session(Session{IP: "81.2.69.142"})
 		s.ResolveExit(context.Background(), e.get, key)
@@ -473,7 +473,7 @@ func TestTheMemoryIsPerAddressNotPerTransportOrSession(t *testing.T) {
 // asks nothing and reports the same zone.
 func TestDiscoveryByTheExitIsKeptForTheAddressItNames(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	a := cl.Session(Session{})
 	a.ResolveExit(context.Background(), e.get, "t1")
 	b := cl.Session(Session{})
@@ -494,9 +494,9 @@ func TestDiscoveryByTheExitIsKeptForTheAddressItNames(t *testing.T) {
 // A discovery that finds the address but no zone does not erase the zone an earlier answer found.
 func TestDiscoveryThatFindsNoZoneKeepsTheKnownOne(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}}
 	cl.Session(Session{IP: "81.2.69.142"}).ResolveExit(context.Background(), e.get, nil)
-	blind := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Mars/Olympus")}}
+	blind := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Mars/Olympus")}}
 	s := cl.Session(Session{})
 	s.ResolveExit(context.Background(), blind.get, nil)
 	if w := wireOf(t, s, srv); w["timezone"] != "Europe/London" || w["ip"] != "81.2.69.142" {
@@ -507,7 +507,7 @@ func TestDiscoveryThatFindsNoZoneKeepsTheKnownOne(t *testing.T) {
 // ExitChanged is the session's own forgetting; the process-wide memory keeps what it knows.
 func TestExitChangedDoesNotClearTheMemory(t *testing.T) {
 	cl, _ := newService(t)
-	e := &exits{answer: map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{IP: "81.2.69.142"})
 	s.ResolveExit(context.Background(), e.get, nil)
 	s.ExitChanged()
@@ -526,7 +526,7 @@ func TestExitChangedDoesNotClearTheMemory(t *testing.T) {
 // A lookup that ends because the caller's context did is kept nowhere: not in the memory, not in the session.
 func TestACancelledLookupIsKeptNowhere(t *testing.T) {
 	cl, _ := newService(t)
-	url := "https://ipwho.is/81.2.69.142"
+	url := "https://get.geojs.io/v1/ip/geo/81.2.69.142.json"
 	ctx, cancel := context.WithCancel(context.Background())
 	dying := func(c context.Context, u string) (int, []byte, error) {
 		cancel()
@@ -538,7 +538,7 @@ func TestACancelledLookupIsKeptNowhere(t *testing.T) {
 	if z, ip := s.exitFor(); z != "" || ip != "81.2.69.142" || s.exit.done {
 		t.Fatalf("the session kept a cancelled lookup: zone %q done %v", z, s.exit.done)
 	}
-	e := &exits{answer: map[string]string{url: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{url: plain("81.2.69.142", "Europe/London")}}
 	s.ResolveExit(context.Background(), e.get, nil)
 	if z, _ := s.exitFor(); z != "Europe/London" || e.count() != 1 {
 		t.Fatalf("the retry got %q after %d requests", z, e.count())
@@ -546,7 +546,7 @@ func TestACancelledLookupIsKeptNowhere(t *testing.T) {
 	// asking the exit itself, cancelled part-way, keeps nothing either
 	d := cl.Session(Session{})
 	ctx2, cancel2 := context.WithCancel(context.Background())
-	late := &exits{answer: map[string]string{ownWho: who("87.2.3.4", "America/New_York")}}
+	late := &exits{answer: map[string]string{ownGeo: plain("87.2.3.4", "America/New_York")}}
 	d.ResolveExit(ctx2, func(c context.Context, u string) (int, []byte, error) {
 		st, body, err := late.get(c, u)
 		cancel2() // the answer arrives, and the caller is gone
@@ -584,7 +584,7 @@ func TestServiceErrorsAreAMissKeptFiveMinutes(t *testing.T) {
 		t.Fatalf("%d requests for three failing services and three sessions", e.count())
 	}
 	clock.advance(exitMissTTL + time.Second)
-	e.answer = map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}
+	e.answer = map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}
 	e.err = nil
 	s := cl.Session(Session{IP: "81.2.69.142"})
 	s.ResolveExit(context.Background(), e.get, nil)
@@ -596,7 +596,7 @@ func TestServiceErrorsAreAMissKeptFiveMinutes(t *testing.T) {
 // Precedence is untouched: an explicit Timezone is used as it is, nothing is looked up and the memory is not read or written.
 func TestAnExplicitTimezoneNeverTouchesTheMemory(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{Timezone: "Asia/Tokyo", IP: "81.2.69.142"})
 	s.ResolveExit(context.Background(), e.get, nil)
 	if e.count() != 0 || cl.exits.size() != 0 {
@@ -615,7 +615,7 @@ func TestConcurrentSessionsOfOneAddressShareOneLookup(t *testing.T) {
 	get := func(ctx context.Context, url string) (int, []byte, error) {
 		asked.Add(1)
 		<-release
-		return 200, []byte(who("81.2.69.142", "Europe/London")), nil
+		return 200, []byte(plain("81.2.69.142", "Europe/London")), nil
 	}
 	var wg sync.WaitGroup
 	sessions := make([]*Session, 50)

@@ -5,7 +5,7 @@ strings) is checked against the address that posts it, and a session that leaves
 t=bv by the interstitial. The service draws a US zone for a session it is told nothing about, so a caller whose exits are anywhere else
 names the zone of its exit: ``timezone``, or what ``Session.resolve_exit`` finds out for it.
 
-``lookup_exit`` asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN EXIT,
+``lookup_exit`` asks free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN EXIT,
 which zone the exit is in. Called without an address they answer for whoever asks, so one request gives the exit's address and its
 zone and nothing has to be known beforehand; given an address (``ip``) they are asked about that address instead. Everything is
 bounded (``EXIT_LOOKUP_TIMEOUT`` per service) and optional: an exit that cannot be placed is reported without a zone, and the service
@@ -26,7 +26,9 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-__all__ = ["EXIT_LOOKUP_TIMEOUT", "Exit", "lookup_exit", "alookup_exit"]
+import httpx
+
+__all__ = ["EXIT_LOOKUP_TIMEOUT", "Exit", "lookup_exit", "alookup_exit", "exit_zone", "aexit_zone"]
 
 # Each geolocation request gets this many seconds.
 EXIT_LOOKUP_TIMEOUT = 3.0
@@ -103,10 +105,11 @@ def _plain(body: Dict[str, Any]) -> Tuple[str, str]:
     return str(body.get("ip") or ""), tz if isinstance(tz, str) else ""
 
 
-# (url of the caller's own address, url for an address, how to read the answer)
+# (url of the caller's own address, url for an address, how to read the answer). geojs is first: ipwho.is and ipinfo.io put some
+# addresses in the wrong zone (America/Toronto for exits in Los Angeles, which sites refused).
 _SOURCES: Tuple[Tuple[str, Callable[[str], str], Callable[[Dict[str, Any]], Tuple[str, str]]], ...] = (
-    ("https://ipwho.is/", lambda ip: "https://ipwho.is/" + ip, _ipwho),
     ("https://get.geojs.io/v1/ip/geo.json", lambda ip: "https://get.geojs.io/v1/ip/geo/" + ip + ".json", _plain),
+    ("https://ipwho.is/", lambda ip: "https://ipwho.is/" + ip, _ipwho),
     ("https://ipinfo.io/json", lambda ip: "https://ipinfo.io/" + ip + "/json", _plain),
 )
 
@@ -349,6 +352,46 @@ class ExitCache:
             if kept is not None or attempt:
                 return kept or ""
             attempt += 1
+
+
+# The memory of placed addresses every client and session of the process shares.
+EXITS = ExitCache()
+
+# exit_zone's requests go straight from this host, with nothing in between, so each gets less than a lookup through a proxy.
+_DIRECT_TIMEOUT = 1.5
+
+
+def _direct_get(url: str, timeout: float) -> Reply:
+    res = httpx.get(url, timeout=min(timeout, _DIRECT_TIMEOUT))
+    return res.status_code, res.content
+
+
+async def _adirect_get(url: str, timeout: float) -> Reply:
+    async with httpx.AsyncClient() as http:
+        res = await http.get(url, timeout=min(timeout, _DIRECT_TIMEOUT))
+    return res.status_code, res.content
+
+
+def exit_zone(ip: str) -> str:
+    """The IANA zone of the address ip, "" when it has no place or no service can say: lookup_exit's services asked about that
+    address directly from this host (for a caller that knows the address and not a way through the exit), remembered with the
+    sessions' lookups. The Akamai and Kasada clients use it for a call without a timezone."""
+    address = public_address(ip)
+    if address is None:
+        return ""
+    return EXITS.lookup(address, lambda: lookup_exit(_direct_get, address).zone)
+
+
+async def aexit_zone(ip: str) -> str:
+    """exit_zone for asyncio."""
+    address = public_address(ip)
+    if address is None:
+        return ""
+
+    async def look() -> str:
+        return (await alookup_exit(_adirect_get, address)).zone
+
+    return await EXITS.alookup(address, look)
 
 
 @dataclass

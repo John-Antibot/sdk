@@ -14,12 +14,15 @@ from zoneinfo import ZoneInfo
 
 from ._exit import (
     EXIT_LOOKUP_TIMEOUT,
+    EXITS,
     AsyncGetter,
     Exit,
     ExitCache,
     ExitState,
     Getter,
+    aexit_zone,
     alookup_exit,
+    exit_zone,
     lookup_exit,
     public_address,
 )
@@ -55,6 +58,8 @@ __all__ = [
     "js_offset_minutes",
     "lookup_exit",
     "alookup_exit",
+    "exit_zone",
+    "aexit_zone",
     "parse_dd",
     "sec_ch_ua",
     "sec_ch_ua_platform",
@@ -348,7 +353,7 @@ def _unix_ms(at: datetime) -> int:
 
 
 # The addresses this process has placed (see _exit.py): one memory for every client and session of the process.
-_EXITS = ExitCache()
+_EXITS = EXITS
 
 
 def _same_key(a: Any, b: Any) -> bool:

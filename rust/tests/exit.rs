@@ -135,7 +135,7 @@ async fn service() -> common::Mock {
 #[tokio::test]
 async fn one_request_gives_the_address_and_the_zone() {
     let m = service().await;
-    let net = Net::new(&[(OWN_WHO, who("81.2.69.142", "Europe/London"))]);
+    let net = Net::new(&[(OWN_GEO, plain("81.2.69.142", "Europe/London"))]);
     let mut s = client(&m.url).session(SessionOptions::default());
     let w = tags_wire(&mut s, &m).await;
     assert!(!w.contains_key("timezone") && !w.contains_key("ip"));
@@ -146,7 +146,7 @@ async fn one_request_gives_the_address_and_the_zone() {
         (&json!("Europe/London"), &json!("81.2.69.142"))
     );
     s.resolve_exit(net.getter(), Some("t1")).await;
-    assert_eq!(net.asked(), vec![OWN_WHO]); // once per exit
+    assert_eq!(net.asked(), vec![OWN_GEO]); // once per exit
     assert_eq!(net.0.lock().unwrap().timeouts, vec![EXIT_LOOKUP_TIMEOUT]);
     assert_eq!(EXIT_LOOKUP_TIMEOUT, Duration::from_secs(3));
 }
@@ -161,14 +161,14 @@ async fn services_are_asked_in_order_and_a_failure_falls_through() {
     ]);
     let mut s = client(&m.url).session(SessionOptions::default());
     s.resolve_exit(net.getter(), None).await;
-    assert_eq!(net.asked(), vec![OWN_WHO, OWN_GEO, OWN_INFO]);
+    assert_eq!(net.asked(), vec![OWN_GEO, OWN_WHO, OWN_INFO]);
     assert_eq!(tags_wire(&mut s, &m).await["timezone"], "Europe/London");
 }
 
 #[tokio::test]
 async fn an_explicit_timezone_wins_and_nothing_is_looked_up() {
     let m = service().await;
-    let net = Net::new(&[(OWN_WHO, who("81.2.69.142", "Europe/London"))]);
+    let net = Net::new(&[(OWN_GEO, plain("81.2.69.142", "Europe/London"))]);
     let mut s = client(&m.url).session(SessionOptions {
         timezone: Some("Asia/Tokyo".into()),
         ip: Some("81.2.69.142".into()),
@@ -188,7 +188,10 @@ async fn an_explicit_timezone_wins_and_nothing_is_looked_up() {
 async fn the_session_ip_is_looked_up_by_address_and_cached_per_address() {
     let m = service().await;
     let ip = fresh_ip();
-    let net = Net::new(&[(&format!("https://ipwho.is/{ip}"), who(&ip, "Europe/London"))]);
+    let net = Net::new(&[(
+        &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+        plain(&ip, "Europe/London"),
+    )]);
     let c = client(&m.url);
     let opts = || SessionOptions {
         ip: Some(ip.clone()),
@@ -196,7 +199,10 @@ async fn the_session_ip_is_looked_up_by_address_and_cached_per_address() {
     };
     let mut a = c.session(opts());
     a.resolve_exit(net.getter(), Some("ta")).await;
-    assert_eq!(net.asked(), vec![format!("https://ipwho.is/{ip}")]);
+    assert_eq!(
+        net.asked(),
+        vec![format!("https://get.geojs.io/v1/ip/geo/{ip}.json")]
+    );
     assert_eq!(tags_wire(&mut a, &m).await["timezone"], "Europe/London");
     let mut b = c.session(opts());
     b.resolve_exit(net.getter(), Some("tb")).await;
@@ -210,12 +216,12 @@ async fn the_zone_follows_the_address() {
     let (london, new_york, nowhere) = (fresh_ip(), fresh_ip(), fresh_ip());
     let net = Net::new(&[
         (
-            &format!("https://ipwho.is/{london}"),
-            who(&london, "Europe/London"),
+            &format!("https://get.geojs.io/v1/ip/geo/{london}.json"),
+            plain(&london, "Europe/London"),
         ),
         (
-            &format!("https://ipwho.is/{new_york}"),
-            who(&new_york, "America/New_York"),
+            &format!("https://get.geojs.io/v1/ip/geo/{new_york}.json"),
+            plain(&new_york, "America/New_York"),
         ),
     ]);
     let mut s = client(&m.url).session(SessionOptions {
@@ -246,10 +252,10 @@ async fn the_zone_follows_the_address() {
 #[tokio::test]
 async fn exit_changed_and_a_new_key_ask_again_and_a_failure_keeps_no_old_zone() {
     let m = service().await;
-    let net = Net::new(&[(OWN_WHO, who("81.2.69.142", "Europe/London"))]);
+    let net = Net::new(&[(OWN_GEO, plain("81.2.69.142", "Europe/London"))]);
     let mut s = client(&m.url).session(SessionOptions::default());
     s.resolve_exit(net.getter(), Some("t1")).await;
-    net.set(OWN_WHO, &who("87.2.3.4", "America/New_York"));
+    net.set(OWN_GEO, &plain("87.2.3.4", "America/New_York"));
     s.resolve_exit(net.getter(), Some("t2")).await; // another transport
     assert_eq!(net.asked().len(), 2);
     let w = tags_wire(&mut s, &m).await;
@@ -405,8 +411,8 @@ async fn clients_and_transports_share_one_memory_and_the_address_is_the_key() {
     let m = service().await;
     let ip = fresh_ip();
     let net = Net::new(&[(
-        &format!("https://ipwho.is/{ip}"),
-        who(&ip, "America/New_York"),
+        &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+        plain(&ip, "America/New_York"),
     )]);
     for (i, spelling) in [ip.clone(), format!(" ::ffff:{ip} "), ip.clone()]
         .iter()
@@ -420,21 +426,24 @@ async fn clients_and_transports_share_one_memory_and_the_address_is_the_key() {
             .await; // another transport key each time
         assert_eq!(tags_wire(&mut s, &m).await["timezone"], "America/New_York");
     }
-    assert_eq!(net.asked(), vec![format!("https://ipwho.is/{ip}")]); // one request for one address
+    assert_eq!(
+        net.asked(),
+        vec![format!("https://get.geojs.io/v1/ip/geo/{ip}.json")]
+    ); // one request for one address
 }
 
 #[tokio::test]
 async fn the_address_found_by_asking_the_exit_is_kept_for_later_sessions() {
     let m = service().await;
     let ip = fresh_ip();
-    let net = Net::new(&[(OWN_WHO, who(&ip, "Europe/London"))]);
+    let net = Net::new(&[(OWN_GEO, plain(&ip, "Europe/London"))]);
     let c = client(&m.url);
     for key in ["t1", "t2"] {
         c.session(SessionOptions::default())
             .resolve_exit(net.getter(), Some(key))
             .await;
     }
-    assert_eq!(net.asked(), vec![OWN_WHO, OWN_WHO]); // the address is unknown until the exit says it: one request per session
+    assert_eq!(net.asked(), vec![OWN_GEO, OWN_GEO]); // the address is unknown until the exit says it: one request per session
     let mut knows = c.session(SessionOptions {
         ip: Some(ip.clone()),
         ..Default::default()
@@ -459,11 +468,15 @@ async fn a_discovery_without_a_zone_keeps_the_zone_found_before() {
     });
     known
         .resolve_exit(
-            Net::new(&[(&format!("https://ipwho.is/{ip}"), who(&ip, "Europe/London"))]).getter(),
+            Net::new(&[(
+                &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+                plain(&ip, "Europe/London"),
+            )])
+            .getter(),
             None,
         )
         .await;
-    let blind = Net::new(&[(OWN_WHO, who(&ip, "Mars Olympus"))]);
+    let blind = Net::new(&[(OWN_GEO, plain(&ip, "Mars Olympus"))]);
     let mut s = c.session(SessionOptions::default());
     s.resolve_exit(blind.getter(), None).await;
     let w = tags_wire(&mut s, &m).await;
@@ -477,7 +490,10 @@ async fn a_discovery_without_a_zone_keeps_the_zone_found_before() {
 async fn exit_changed_does_not_clear_the_memory() {
     let m = service().await;
     let ip = fresh_ip();
-    let net = Net::new(&[(&format!("https://ipwho.is/{ip}"), who(&ip, "Europe/London"))]);
+    let net = Net::new(&[(
+        &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+        plain(&ip, "Europe/London"),
+    )]);
     let mut s = client(&m.url).session(SessionOptions {
         ip: Some(ip.clone()),
         ..Default::default()
@@ -520,7 +536,10 @@ async fn service_errors_are_a_miss_that_is_kept_and_nothing_escapes() {
 async fn an_explicit_timezone_never_touches_the_memory() {
     let m = service().await;
     let ip = fresh_ip();
-    let net = Net::new(&[(&format!("https://ipwho.is/{ip}"), who(&ip, "Europe/London"))]);
+    let net = Net::new(&[(
+        &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+        plain(&ip, "Europe/London"),
+    )]);
     let c = client(&m.url);
     let mut s = c.session(SessionOptions {
         timezone: Some("Asia/Tokyo".into()),
@@ -561,7 +580,7 @@ async fn fifty_sessions_of_one_address_make_one_request() {
                         let _ = gate.wait_for(|open| *open).await;
                         Ok::<_, String>(GetReply {
                             status: 200,
-                            body: who(&ip, "Europe/London").into_bytes(),
+                            body: plain(&ip, "Europe/London").into_bytes(),
                         })
                     }
                 };
@@ -595,8 +614,8 @@ async fn a_lookup_that_is_dropped_is_kept_nowhere() {
     assert!(cut.is_err());
     assert!(!tags_wire(&mut s, &m).await.contains_key("timezone")); // not marked resolved
     let net = Net::new(&[(
-        &format!("https://ipwho.is/{ip}"),
-        who(&ip, "America/New_York"),
+        &format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
+        plain(&ip, "America/New_York"),
     )]);
     s.resolve_exit(net.getter(), None).await; // the next call asks again
     assert_eq!(net.asked().len(), 1);

@@ -4,7 +4,7 @@ Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Clo
 
 ```toml
 [dependencies]
-john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.14.0" }
+john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.15.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -66,7 +66,7 @@ let slider = session
 
 Use one `Session` per proxy and cookie jar, and send `session.user_agent()` on every request.
 
-**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `session.resolve_exit(get, key).await` once per exit: `get(url, timeout)` makes one cookie-free GET through your own exit (your proxy) and returns `Result<GetReply, _>` (status and body), and the SDK asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead; answers are kept per address for the whole process, see below), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, `set_ip`, call `exit_changed()` or pass another `key`; the next `resolve_exit` looks it up. Leave `resolve_exit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookup_exit(get, ip)` is the lookup alone. A zone is checked for its shape only (the crate ships no tz database).
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `session.resolve_exit(get, key).await` once per exit: `get(url, timeout)` makes one cookie-free GET through your own exit (your proxy) and returns `Result<GetReply, _>` (status and body), and the SDK asks free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead; answers are kept per address for the whole process, see below), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, `set_ip`, call `exit_changed()` or pass another `key`; the next `resolve_exit` looks it up. Leave `resolve_exit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookup_exit(get, ip)` is the lookup alone. A zone is checked for its shape only (the crate ships no tz database).
 
 **The zone of an address is looked up once per process.** The answer is kept per exit *address*, not per proxy, transport or session (a rotating gateway is a different address each session, and one address reached through two proxies is one address), for 24 hours; "no service could place it" is kept for 5 minutes. At most 4096 addresses are held (two generations of 2048, a few hundred KB in all: what is in use stays, what is not falls out), so memory does not grow with the number of sessions, clients or tasks, and sessions that ask about one address at the same time share one request. A lookup that ends because the future was dropped (a timeout, a cancelled task) or panicked is never kept (it says nothing about the address), and `exit_changed()` only makes that session forget its own exit: it does not clear this memory. With `ip` set the memory is read before any request; without it the address is unknown until the exit says it, so that one request cannot be skipped: its answer is kept for the address it names, and a later session that sets `ip` to that address asks nothing.
 
@@ -218,6 +218,8 @@ let version = ks.version(kasada::VersionInput { script: pjs, page_url, ..Default
 // version.version is the x-kpsdk-v value for /fp.
 ```
 
+`timezone` is the zone of the address you post from: `America/New_York`, `America/Chicago`, `America/Denver`, `America/Los_Angeles` or `America/Phoenix`, the ones a payload runs in. Left out, the client looks `ip` up (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address) and sends the zone when it is one of these; otherwise the API picks one. `kasada::Client::builder(&key).no_exit_zone()` turns the lookup off.
+
 ## Akamai
 
 Your client fetches the page and its Akamai scripts; we run them and return what your client posts, from the IP you name.
@@ -259,6 +261,7 @@ let res = ak.generate_sensor(input).await?;
 - The first call of a page load sends `script` (or `script_hash: Some(akamai::script_hash(&body))`, once the API has seen that body). Each later call sends the last result's `context`. A new page load, and every SBSD block page, starts a new chain.
 - Keep `script` set on later calls. When the API answers `422 script_required` (free) the client sends the call again with it; without it you get `err.is_script_required()`.
 - Send a result's `session` in the next call, also when it starts another chain.
+- **Zone.** `timezone` is the IANA zone of the address you post from, which has to match it. Left out, the client looks `ip` up itself (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address), and the API places the address when it cannot. `akamai::Client::builder(&key).no_exit_zone()` turns the lookup off.
 - `user_agent` is Chrome 157 or 158 on macOS. `None`: the result's `user_agent` says which was picked.
 
 Page parsing: `parse_sensor_script`, `parse_sbsd_script`, `parse_pixel` (each `(html, page_url)`) and `parse_pixel_script_var(script)`, all `Option`.

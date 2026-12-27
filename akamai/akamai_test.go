@@ -35,7 +35,7 @@ type reply struct {
 func stub(t *testing.T, replies ...reply) (*Client, *[]seen) {
 	t.Helper()
 	calls := &[]seen{}
-	client, err := New(Config{APIKey: "key", OrgKey: "org", HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, err := New(Config{NoExitZone: true, APIKey: "key", OrgKey: "org", HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		var r io.Reader = req.Body
 		if req.Header.Get("content-encoding") == "gzip" {
 			zr, err := gzip.NewReader(req.Body)
@@ -472,5 +472,55 @@ func TestPageVectors(t *testing.T) {
 		if ok != (p.Want != nil) || ok && got != *p.Want {
 			t.Fatalf("%s: %q %v", p.Name, got, ok)
 		}
+	}
+}
+
+// A call without a Timezone reports the zone its IP is in; a given one is sent as it is; a place nothing can name sends none.
+func TestCallsReportTheZoneOfTheirIP(t *testing.T) {
+	client, calls := stub(t, reply{200, okReply}, reply{200, okReply}, reply{200, okReply}, scriptRequired, reply{200, okReply},
+		reply{200, `{"payload":"p","postUrl":"https://e/akam/13/pixel_1"}`}, reply{200, okReply})
+	var asked []string
+	client.exitZone = func(_ context.Context, ip string) string {
+		asked = append(asked, ip)
+		if ip == "203.0.113.1" {
+			return "Europe/London"
+		}
+		return ""
+	}
+	ctx := context.Background()
+	in := sensorInput()
+	if _, err := client.GenerateSensor(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Timezone = "Asia/Tokyo"
+	if _, err := client.GenerateSensor(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Timezone, in.IP = "", "198.51.100.7"
+	if _, err := client.GenerateSensor(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	// The resend with the script keeps the zone.
+	in.IP, in.Context = "203.0.113.1", "ctx"
+	if _, err := client.GenerateSensor(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GeneratePixel(ctx, &PixelInput{Script: "s", HTMLVar: "1", ScriptURL: "https://e/akam/13/1", PageURL: "https://e/", IP: "203.0.113.1", AcceptLanguage: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TelemetryParams(ctx, &TelemetryParamsInput{Script: "s", PageURL: "https://e/", ScriptURL: "https://e/a"}); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, c := range *calls {
+		got = append(got, c.body["timezone"])
+	}
+	want := []string{"Europe/London", "Asia/Tokyo", "", "Europe/London", "Europe/London", "Europe/London", ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("zones %q, want %q", got, want)
+	}
+	// Once per call that posts from an address and was given no zone; the resend asks nothing again.
+	if want := []string{"203.0.113.1", "198.51.100.7", "203.0.113.1", "203.0.113.1"}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("asked %q, want %q", asked, want)
 	}
 }

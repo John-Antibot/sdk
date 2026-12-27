@@ -22,6 +22,9 @@ type SensorInput struct {
 	UserAgent string
 	// IP is the address the payload will be posted from.
 	IP string
+	// Timezone is the IANA zone of IP's place, such as Europe/London. Optional: left out, the client looks it up (see
+	// Config.NoExitZone), and the API places IP when the client cannot.
+	Timezone string
 	// AcceptLanguage is sent by that browser, for example en-US,en;q=0.9.
 	AcceptLanguage string
 	// Abck and Bmsz are the values of the _abck and bm_sz cookies, as your cookie jar holds them now.
@@ -43,6 +46,7 @@ type SBSDInput struct {
 	ScriptURL      string
 	UserAgent      string
 	IP             string
+	Timezone       string
 	AcceptLanguage string
 	// UUID is the v parameter of ScriptURL.
 	UUID string
@@ -61,6 +65,7 @@ type TelemetryInput struct {
 	ScriptURL      string
 	UserAgent      string
 	IP             string
+	Timezone       string
 	AcceptLanguage string
 	Abck, Bmsz     string
 	// J is the j value of the site's get_params answer, exactly as received. Optional.
@@ -97,6 +102,7 @@ type PixelInput struct {
 	PageURL        string
 	UserAgent      string
 	IP             string
+	Timezone       string
 	AcceptLanguage string
 	Session        string
 }

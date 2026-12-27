@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -67,12 +68,12 @@ func who(ip, zone string) string {
 func plain(ip, zone string) string { return `{"ip":"` + ip + `","timezone":"` + zone + `"}` }
 
 func TestLookupExitOwnAddressIsOneRequest(t *testing.T) {
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	got := LookupExit(context.Background(), e.get, "")
 	if got != (Exit{IP: "81.2.69.142", Zone: "Europe/London"}) {
 		t.Fatalf("exit %+v", got)
 	}
-	if e.count() != 1 || e.asked[0] != ownWho {
+	if e.count() != 1 || e.asked[0] != ownGeo {
 		t.Fatalf("asked %v", e.asked)
 	}
 }
@@ -86,21 +87,21 @@ func TestLookupExitFallsThroughTheServicesInOrder(t *testing.T) {
 	if got.Zone != "Europe/London" || got.IP != "81.2.69.142" {
 		t.Fatalf("exit %+v", got)
 	}
-	if strings.Join(e.asked, " ") != ownWho+" "+ownGeo+" "+ownInfo {
+	if strings.Join(e.asked, " ") != ownGeo+" "+ownWho+" "+ownInfo {
 		t.Fatalf("asked %v", e.asked)
 	}
 }
 
 func TestLookupExitByAddress(t *testing.T) {
-	e := &exits{answer: map[string]string{"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}}
 	got := LookupExit(context.Background(), e.get, " 81.2.69.142 ")
-	if got != (Exit{IP: "81.2.69.142", Zone: "Europe/London"}) || e.asked[0] != "https://ipwho.is/81.2.69.142" {
+	if got != (Exit{IP: "81.2.69.142", Zone: "Europe/London"}) || e.asked[0] != "https://get.geojs.io/v1/ip/geo/81.2.69.142.json" {
 		t.Fatalf("exit %+v asked %v", got, e.asked)
 	}
 	// The other two services are asked about the address too.
 	e = &exits{answer: map[string]string{"https://ipinfo.io/2001:db8:1::5/json": plain("2001:db8:1::5", "Europe/Paris")}}
 	got = LookupExit(context.Background(), e.get, "2001:db8:1::5")
-	want := []string{"https://ipwho.is/2001:db8:1::5", "https://get.geojs.io/v1/ip/geo/2001:db8:1::5.json", "https://ipinfo.io/2001:db8:1::5/json"}
+	want := []string{"https://get.geojs.io/v1/ip/geo/2001:db8:1::5.json", "https://ipwho.is/2001:db8:1::5", "https://ipinfo.io/2001:db8:1::5/json"}
 	if got.Zone != "Europe/Paris" || strings.Join(e.asked, " ") != strings.Join(want, " ") {
 		t.Fatalf("exit %+v asked %v", got, e.asked)
 	}
@@ -214,7 +215,7 @@ func newService(t *testing.T) (*Client, *captured) {
 
 func TestSessionReportsTheExitsZoneAndAddress(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{})
 	// Nothing resolved: nothing sent.
 	if w := wireOf(t, s, srv); w["timezone"] != nil || w["ip"] != nil {
@@ -234,7 +235,7 @@ func TestSessionReportsTheExitsZoneAndAddress(t *testing.T) {
 
 func TestAnExplicitTimezoneWinsAndNothingIsLookedUp(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{Timezone: "Asia/Tokyo", IP: "81.2.69.142"})
 	s.ResolveExit(context.Background(), e.get, "exit-1")
 	if e.count() != 0 {
@@ -248,8 +249,8 @@ func TestAnExplicitTimezoneWinsAndNothingIsLookedUp(t *testing.T) {
 
 func TestSessionIPIsLookedUpByAddressAndCachedPerAddress(t *testing.T) {
 	cl, srv := newService(t)
-	url := "https://ipwho.is/81.2.69.142"
-	e := &exits{answer: map[string]string{url: who("81.2.69.142", "Europe/London")}}
+	url := "https://get.geojs.io/v1/ip/geo/81.2.69.142.json"
+	e := &exits{answer: map[string]string{url: plain("81.2.69.142", "Europe/London")}}
 	a := cl.Session(Session{IP: "81.2.69.142"})
 	a.ResolveExit(context.Background(), e.get, "t-a")
 	if w := wireOf(t, a, srv); w["timezone"] != "Europe/London" || w["ip"] != "81.2.69.142" {
@@ -270,8 +271,8 @@ func TestSessionIPIsLookedUpByAddressAndCachedPerAddress(t *testing.T) {
 func TestTheZoneFollowsTheAddress(t *testing.T) {
 	cl, srv := newService(t)
 	e := &exits{answer: map[string]string{
-		"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London"),
-		"https://ipwho.is/87.2.3.4":    who("87.2.3.4", "America/New_York"),
+		"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London"),
+		"https://ipwho.is/87.2.3.4":                       who("87.2.3.4", "America/New_York"),
 	}}
 	s := cl.Session(Session{IP: "81.2.69.142"})
 	s.ResolveExit(context.Background(), e.get, nil)
@@ -297,12 +298,12 @@ func TestTheZoneFollowsTheAddress(t *testing.T) {
 
 func TestExitChangedAndANewKeyAskAgain(t *testing.T) {
 	cl, srv := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{})
 	s.ResolveExit(context.Background(), e.get, "t1")
 	// Another transport: asked again, never the old exit's zone while that goes on.
 	e.mu.Lock()
-	e.answer[ownWho] = who("87.2.3.4", "America/New_York")
+	e.answer[ownGeo] = plain("87.2.3.4", "America/New_York")
 	e.mu.Unlock()
 	s.ResolveExit(context.Background(), e.get, "t2")
 	if e.count() != 2 {
@@ -349,7 +350,7 @@ func TestPrivateAndUnparseableSessionIPsAreNeitherLookedUpNorSent(t *testing.T) 
 
 func TestUncomparableKeyIsOnceUntilExitChanged(t *testing.T) {
 	cl, _ := newService(t)
-	e := &exits{answer: map[string]string{ownWho: who("81.2.69.142", "Europe/London")}}
+	e := &exits{answer: map[string]string{ownGeo: plain("81.2.69.142", "Europe/London")}}
 	s := cl.Session(Session{})
 	key := func() {} // a func is not comparable: it must not panic and counts as "no key"
 	s.ResolveExit(context.Background(), e.get, key)
@@ -374,5 +375,24 @@ func TestDefaultsCarryTheIP(t *testing.T) {
 	}
 	if s := cl.Session(Session{IP: "87.2.3.4"}); s.IP != "87.2.3.4" {
 		t.Errorf("override ip %q", s.IP)
+	}
+}
+
+// ExitZone asks only for an address with a place, and answers from the process-wide memory.
+func TestExitZoneOfAnAddress(t *testing.T) {
+	for _, ip := range []string{"", "nonsense", "10.0.0.1", "127.0.0.1", "100.64.0.1"} {
+		if zone := ExitZone(context.Background(), ip); zone != "" {
+			t.Fatalf("%q was placed in %q", ip, zone)
+		}
+	}
+	addr := netip.MustParseAddr("93.184.216.99")
+	sharedExitZones.learn(context.Background(), addr, "America/Los_Angeles")
+	if zone := ExitZone(nil, "::ffff:93.184.216.99"); zone != "America/Los_Angeles" {
+		t.Fatalf("remembered zone: %q", zone)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"ip":"1.2.3.4"}`)) }))
+	defer srv.Close()
+	if status, body, err := directGet(context.Background(), srv.URL); err != nil || status != 200 || string(body) != `{"ip":"1.2.3.4"}` {
+		t.Fatalf("direct get: %d %s %v", status, body, err)
 	}
 }

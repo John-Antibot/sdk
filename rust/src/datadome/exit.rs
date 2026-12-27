@@ -6,7 +6,7 @@
 //! anywhere else names the zone of its exit: [`SessionOptions::timezone`](super::SessionOptions), or what
 //! [`Session::resolve_exit`](super::Session::resolve_exit) finds out for it.
 //!
-//! [`lookup_exit`] asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN
+//! [`lookup_exit`] asks free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN
 //! EXIT, which zone the exit is in. Called without an address they answer for whoever asks, so one request gives the exit's address and
 //! its zone and nothing has to be known beforehand; given an address ([`SessionOptions::ip`](super::SessionOptions)) they are asked
 //! about that address instead. Everything is bounded ([`EXIT_LOOKUP_TIMEOUT`] per service) and optional: an exit that cannot be
@@ -70,16 +70,18 @@ fn read_plain(d: &Value) -> (String, String) {
     (text(d, "ip"), text(d, "timezone"))
 }
 
+// geojs is first: ipwho.is and ipinfo.io put some addresses in the wrong zone (America/Toronto for exits in Los Angeles, which
+// sites refused).
 const SOURCES: [Source; 3] = [
-    Source {
-        own: "https://ipwho.is/",
-        at: |ip| format!("https://ipwho.is/{ip}"),
-        read: read_ipwho,
-    },
     Source {
         own: "https://get.geojs.io/v1/ip/geo.json",
         at: |ip| format!("https://get.geojs.io/v1/ip/geo/{ip}.json"),
         read: read_plain,
+    },
+    Source {
+        own: "https://ipwho.is/",
+        at: |ip| format!("https://ipwho.is/{ip}"),
+        read: read_ipwho,
     },
     Source {
         own: "https://ipinfo.io/json",
@@ -228,6 +230,35 @@ where
         }
     }
     out
+}
+
+/// [`exit_zone`]'s requests go straight from this host, with nothing in between, so each gets less than a lookup through a proxy.
+const DIRECT_TIMEOUT: Duration = Duration::from_millis(1500);
+
+async fn direct_get(url: String, timeout: Duration) -> reqwest::Result<GetReply> {
+    static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+    let res = HTTP.get(url).timeout(timeout).send().await?;
+    let status = res.status().as_u16();
+    Ok(GetReply {
+        status,
+        body: res.bytes().await?.to_vec(),
+    })
+}
+
+/// The IANA zone of the address `ip`, `None` when it has no place or no service can say: [`lookup_exit`]'s services asked about
+/// that address directly from this host (for a caller that knows the address and not a way through the exit), remembered with the
+/// sessions' lookups. The Akamai and Kasada clients use it for a call without a `timezone`.
+pub async fn exit_zone(ip: &str) -> Option<String> {
+    let addr = public_addr(ip)?;
+    let zone = shared()
+        .lookup(addr, move || async move {
+            let mut get = direct_get;
+            lookup_exit_within(&mut get, Some(&addr.to_string()), DIRECT_TIMEOUT)
+                .await
+                .zone
+        })
+        .await;
+    zone.map(|z| z.to_string())
 }
 
 /// The memory of placed addresses every client and session of the process shares.

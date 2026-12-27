@@ -1,3 +1,4 @@
+import { exitZone } from './exit.ts'
 import { Transport, type CallOptions, type ClientOptions } from './http.ts'
 import { sha256Hex } from './sha256.ts'
 
@@ -18,6 +19,12 @@ export interface KasadaPayloadInput extends CallOptions {
   userAgent?: string
   /** The address the resulting /tl request will be posted from. */
   ip: string
+  /**
+   * The zone of `ip`'s place: `America/New_York`, `America/Chicago`, `America/Denver`, `America/Los_Angeles` or
+   * `America/Phoenix`, the ones a payload runs in. Optional: left out, the client looks `ip` up (see `noExitZone`) and sends
+   * the zone when it is one of these; otherwise the API picks one.
+   */
+  timezone?: string
   acceptLanguage: string
   /** Continue a browser identity from an earlier result. */
   session?: string
@@ -123,12 +130,26 @@ function decodeBase64(value: string): Uint8Array {
   return Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
 }
 
+// The zones the service runs a payload in. It refuses any other as `timezone`, so a looked-up zone outside them is not sent, and
+// the service picks one.
+const zones = new Set(['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix'])
+
+export interface KasadaOptions extends ClientOptions {
+  /**
+   * Turns the zone lookup off: by default a payload without a `timezone` asks free geolocation services, directly, which zone its `ip`
+   * is in (once per address).
+   */
+  noExitZone?: boolean
+}
+
 /** Kasada payloads: your client fetches and posts; this computes the /tl artifact. */
 export class Kasada {
   readonly #http: Transport
+  readonly #noExitZone: boolean
 
-  constructor(options: ClientOptions = {}) {
+  constructor(options: KasadaOptions = {}) {
     this.#http = new Transport('kasada', options, 60_000)
+    this.#noExitZone = !!options.noExitZone
   }
 
   get endpoint(): string {
@@ -151,8 +172,13 @@ export class Kasada {
     if (!script || !pageUrl || !ip || !acceptLanguage || (!html && !ipsLink)) {
       throw new Error('kasada: a payload needs script, html or ipsLink, pageUrl, ip and acceptLanguage')
     }
+    let timezone = input.timezone || undefined
+    if (!timezone && !this.#noExitZone) {
+      const found = await exitZone(ip, signal)
+      if (zones.has(found)) timezone = found
+    }
     const raw = await this.#http.call<Wire>('POST', '/v1/kasada/payload', {
-      script, html, ipsLink, pageUrl, userAgent, ip, acceptLanguage, session,
+      script, html, ipsLink, pageUrl, userAgent, ip, acceptLanguage, session, timezone,
     }, signal)
     return { ...raw, payload: decodeBase64(raw.payloadBase64) }
   }

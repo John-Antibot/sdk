@@ -13,7 +13,7 @@ test('generatePayload sends the script and decodes the binary artifact', async (
       tlUrl: 'https://example.com/a/b/tl', session: 's1', userAgent: 'UA/1',
     },
   }))
-  const out = await new Kasada({ endpoint: srv.url, apiKey: 'key', orgKey: 'org' }).generatePayload({
+  const out = await new Kasada({ noExitZone: true, endpoint: srv.url, apiKey: 'key', orgKey: 'org' }).generatePayload({
     script: 'ips', ipsLink: '/a/b/ips.js', pageUrl: 'https://example.com/', userAgent: 'UA/1', ip: '203.0.113.1', acceptLanguage: 'en-US',
   })
   assert.deepEqual([...out.payload], [0, 1, 2])
@@ -28,7 +28,7 @@ test('version sends p.js to its route', async () => {
   const srv = await serve((req) => req.path === '/v1/kasada/version'
     ? { body: { version: 'j-1.2.1020', payload: 'j-1.2.1020', session: 's1', userAgent: 'UA/1' } }
     : { status: 404, body: { error: 'not found' } })
-  const out = await new Kasada({ endpoint: srv.url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
+  const out = await new Kasada({ noExitZone: true, endpoint: srv.url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
   assert.equal(out.version, 'j-1.2.1020')
   assert.equal(srv.seen[0].path, '/v1/kasada/version')
 })
@@ -36,7 +36,7 @@ test('version sends p.js to its route', async () => {
 test('kasada refusals', async () => {
   for (const [status, check] of [[402, isInsufficientBalance], [400, isBadRequest]] as const) {
     const srv = await serve(() => ({ status, body: { error: 'gateway: nope' } }))
-    const err = await new Kasada({ endpoint: srv.url }).generatePayload({
+    const err = await new Kasada({ noExitZone: true, endpoint: srv.url }).generatePayload({
       script: 'ips', ipsLink: '/x', pageUrl: 'https://e/', userAgent: 'UA', ip: '1.2.3.4', acceptLanguage: 'en',
     }).catch((e) => e)
     assert.ok(err instanceof ApiError && check(err), String(status))
@@ -65,7 +65,7 @@ test('version carries the cd parameters and makes x-kpsdk-cd locally', async () 
       cd: { difficulty: 10, subchallengeCount: 2, cryptoCustomerKey: NIKE_KEY, seedSuffix: '', label: 'tp-v2-input', ctPrefix: true },
     },
   }))
-  const out = await new Kasada({ endpoint: srv.url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
+  const out = await new Kasada({ noExitZone: true, endpoint: srv.url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
   const ct = '045g90GkupSRHweeAkVbaHmX2luTJgqAGpoWX3q5D4o'
   const st = Date.now() - 300
   const offsets = new Set<number>()
@@ -79,7 +79,7 @@ test('version carries the cd parameters and makes x-kpsdk-cd locally', async () 
   }
   assert.equal(offsets.size, 1)
   assert.equal(JSON.parse(JSON.stringify(out)).cdHeader, undefined)
-  const bare = await new Kasada({ endpoint: (await serve(() => ({ body: { version: 'j', payload: 'j', session: '', userAgent: '' } }))).url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
+  const bare = await new Kasada({ noExitZone: true, endpoint: (await serve(() => ({ body: { version: 'j', payload: 'j', session: '', userAgent: '' } }))).url }).version({ script: 'pjs', pageUrl: 'https://example.com/' })
   assert.throws(() => bare.cdHeader(ct, st), /no cd parameters/)
 })
 
@@ -87,7 +87,7 @@ test('generatePayload without a userAgent sends none and returns the one the ser
   const srv = await serve(() => ({
     body: { payloadBase64: 'AAEC', headers: { 'x-kpsdk-ct': 'ct' }, tlUrl: 'https://example.com/a/b/tl', session: 's1', userAgent: 'Chrome/158 picked' },
   }))
-  const out = await new Kasada({ endpoint: srv.url }).generatePayload({
+  const out = await new Kasada({ noExitZone: true, endpoint: srv.url }).generatePayload({
     script: 'ips', ipsLink: '/a/b/ips.js', pageUrl: 'https://example.com/', ip: '203.0.113.1', acceptLanguage: 'en-US',
   })
   assert.equal(out.userAgent, 'Chrome/158 picked')

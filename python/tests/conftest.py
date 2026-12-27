@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 import john_antibot as ja
-from john_antibot import _jobs
+from john_antibot import _exit, _jobs
 from john_antibot.datadome import AsyncSession
 
 ENDPOINT = "http://api.test"
@@ -125,3 +125,15 @@ def make(request: pytest.FixtureRequest) -> Iterator[Callable[..., Any]]:
 @pytest.fixture(autouse=True)
 def no_retry_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_jobs, "RETRY_DELAY", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_direct_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clients' own zone lookup never leaves a test: every service is down unless the test says otherwise."""
+
+    async def adown(url: str, timeout: float) -> tuple:
+        return 503, b""
+
+    monkeypatch.setattr(_exit, "_direct_get", lambda url, timeout: (503, b""))
+    monkeypatch.setattr(_exit, "_adirect_get", adown)
+    monkeypatch.setattr(_exit, "EXITS", _exit.ExitCache())

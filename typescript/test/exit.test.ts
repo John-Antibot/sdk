@@ -60,7 +60,7 @@ const service = async (exits = new ExitCache()) => {
 
 test('one request gives the address and the zone', async () => {
   const { srv, client } = await service()
-  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Europe/London') })
   const session = client.session()
   let w = await tagsWire(session, srv)
   assert.equal(w.timezone, undefined)
@@ -69,7 +69,7 @@ test('one request gives the address and the zone', async () => {
   w = await tagsWire(session, srv)
   assert.deepEqual([w.timezone, w.ip], ['Europe/London', '81.2.69.142'])
   await session.resolveExit(net.get, 't1')
-  assert.deepEqual(net.asked, [OWN_WHO]) // once per exit
+  assert.deepEqual(net.asked, [OWN_GEO]) // once per exit
 })
 
 test('the services are asked in order and a failure falls through', async () => {
@@ -77,13 +77,13 @@ test('the services are asked in order and a failure falls through', async () => 
   const net = new Net({ [OWN_WHO]: JSON.stringify({ success: false }), [OWN_GEO]: new Error('reset'), [OWN_INFO]: plain('81.2.69.142', 'Europe/London') })
   const session = client.session()
   await session.resolveExit(net.get)
-  assert.deepEqual(net.asked, [OWN_WHO, OWN_GEO, OWN_INFO])
+  assert.deepEqual(net.asked, [OWN_GEO, OWN_WHO, OWN_INFO])
   assert.equal((await tagsWire(session, srv)).timezone, 'Europe/London')
 })
 
 test('an explicit timezone wins and nothing is looked up', async () => {
   const { srv, client } = await service()
-  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Europe/London') })
   const session = client.session({ timezone: 'Asia/Tokyo', ip: '81.2.69.142' })
   await session.resolveExit(net.get, 't1')
   const w = await tagsWire(session, srv)
@@ -93,10 +93,10 @@ test('an explicit timezone wins and nothing is looked up', async () => {
 
 test('the session ip is looked up by address and cached per address', async () => {
   const { srv, client } = await service()
-  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ 'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': plain('81.2.69.142', 'Europe/London') })
   const a = client.session({ ip: '81.2.69.142' })
   await a.resolveExit(net.get, 'ta')
-  assert.deepEqual(net.asked, ['https://ipwho.is/81.2.69.142'])
+  assert.deepEqual(net.asked, ['https://get.geojs.io/v1/ip/geo/81.2.69.142.json'])
   assert.equal((await tagsWire(a, srv)).timezone, 'Europe/London')
   const b = client.session({ ip: '81.2.69.142' })
   await b.resolveExit(net.get, 'tb')
@@ -106,7 +106,7 @@ test('the session ip is looked up by address and cached per address', async () =
 
 test('the zone follows the address', async () => {
   const { srv, client } = await service()
-  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London'), 'https://ipwho.is/87.2.3.4': who('87.2.3.4', 'America/New_York') })
+  const net = new Net({ 'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': plain('81.2.69.142', 'Europe/London'), 'https://get.geojs.io/v1/ip/geo/87.2.3.4.json': plain('87.2.3.4', 'America/New_York') })
   const session = client.session({ ip: '81.2.69.142' })
   await session.resolveExit(net.get)
   assert.equal((await tagsWire(session, srv)).timezone, 'Europe/London')
@@ -125,10 +125,10 @@ test('the zone follows the address', async () => {
 
 test('exitChanged and a new key ask again, and a failure keeps no old zone', async () => {
   const { srv, client } = await service()
-  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Europe/London') })
   const session = client.session()
   await session.resolveExit(net.get, 't1')
-  net.answers.set(OWN_WHO, who('87.2.3.4', 'America/New_York'))
+  net.answers.set(OWN_GEO, plain('87.2.3.4', 'America/New_York'))
   await session.resolveExit(net.get, 't2') // another transport
   assert.equal(net.asked.length, 2)
   let w = await tagsWire(session, srv)
@@ -188,7 +188,7 @@ test('each service gets its timeout, even when its request function ignores the 
 
 test('a caller signal ends the whole lookup', async () => {
   const net = new Net()
-  net.hang = new Set([OWN_WHO, OWN_GEO, OWN_INFO])
+  net.hang = new Set([OWN_GEO, OWN_WHO, OWN_INFO])
   const ctl = new AbortController()
   const done = lookupExit(net.get, '', ctl.signal)
   setTimeout(() => ctl.abort(), 20)
@@ -215,7 +215,7 @@ test('addresses and zones', () => {
 
 test('clients and transports share one memory and the address is the key', async () => {
   const srv = await serve(() => ({ body: { payload: 'jspl=x', session: 's1', userAgent: 'UA' } }))
-  const net = new Net({ 'https://ipwho.is/93.184.216.34': who('93.184.216.34', 'America/New_York') })
+  const net = new Net({ 'https://get.geojs.io/v1/ip/geo/93.184.216.34.json': plain('93.184.216.34', 'America/New_York') })
   const zones: unknown[] = []
   for (const [i, ip] of ['93.184.216.34', ' ::ffff:93.184.216.34 ', '93.184.216.34'].entries()) {
     const client = new DataDome({ endpoint: srv.url + '/', apiKey: 'key' }) // a new client each time, another transport key each time
@@ -224,16 +224,16 @@ test('clients and transports share one memory and the address is the key', async
     zones.push((await tagsWire(session, srv)).timezone)
   }
   assert.deepEqual(zones, ['America/New_York', 'America/New_York', 'America/New_York'])
-  assert.deepEqual(net.asked, ['https://ipwho.is/93.184.216.34']) // one request for one address
+  assert.deepEqual(net.asked, ['https://get.geojs.io/v1/ip/geo/93.184.216.34.json']) // one request for one address
   assert.equal(sharedExitCache.get('93.184.216.34'), 'America/New_York') // in the one memory of the process
 })
 
 test('the address found by asking the exit is kept for later sessions', async () => {
   const { srv, client } = await service()
-  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Europe/London') })
   await client.session().resolveExit(net.get, 't1')
   await client.session().resolveExit(net.get, 't2')
-  assert.deepEqual(net.asked, [OWN_WHO, OWN_WHO]) // the address is unknown until the exit says it: one request per session
+  assert.deepEqual(net.asked, [OWN_GEO, OWN_GEO]) // the address is unknown until the exit says it: one request per session
   const c = client.session({ ip: '81.2.69.142' })
   await c.resolveExit(net.get, 't3')
   assert.equal(net.asked.length, 2) // a session that knows the address asks nothing
@@ -243,8 +243,8 @@ test('the address found by asking the exit is kept for later sessions', async ()
 
 test('a discovery without a zone keeps the zone found before', async () => {
   const { srv, client } = await service()
-  await client.session({ ip: '81.2.69.142' }).resolveExit(new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') }).get)
-  const blind = new Net({ [OWN_WHO]: who('81.2.69.142', 'Mars/Olympus') })
+  await client.session({ ip: '81.2.69.142' }).resolveExit(new Net({ 'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': plain('81.2.69.142', 'Europe/London') }).get)
+  const blind = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Mars/Olympus') })
   const s = client.session()
   await s.resolveExit(blind.get)
   const w = await tagsWire(s, srv)
@@ -253,7 +253,7 @@ test('a discovery without a zone keeps the zone found before', async () => {
 
 test('exitChanged does not clear the memory', async () => {
   const { srv, client } = await service()
-  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ 'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': plain('81.2.69.142', 'Europe/London') })
   const session = client.session({ ip: '81.2.69.142' })
   await session.resolveExit(net.get)
   session.exitChanged()
@@ -280,7 +280,7 @@ test('service errors are a miss kept five minutes and nothing escapes', async ()
   assert.equal(net.asked.length, 3) // three services, once for three sessions
   now += 301_000
   net.answers.clear()
-  net.answers.set('https://ipwho.is/81.2.69.142', who('81.2.69.142', 'Europe/London'))
+  net.answers.set('https://get.geojs.io/v1/ip/geo/81.2.69.142.json', plain('81.2.69.142', 'Europe/London'))
   const s = client.session({ ip: '81.2.69.142' })
   await s.resolveExit(net.get)
   assert.equal((await tagsWire(s, srv)).timezone, 'Europe/London')
@@ -288,7 +288,7 @@ test('service errors are a miss kept five minutes and nothing escapes', async ()
 
 test('an explicit timezone never touches the memory', async () => {
   const { srv, client, exits } = await service()
-  const net = new Net({ [OWN_WHO]: who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ [OWN_GEO]: plain('81.2.69.142', 'Europe/London') })
   const session = client.session({ timezone: 'Asia/Tokyo', ip: '81.2.69.142' })
   await session.resolveExit(net.get)
   assert.deepEqual(net.asked, [])
@@ -304,7 +304,7 @@ test('fifty sessions of one address make one request', async () => {
   const get: ExitGetter = async (url) => {
     asked.push(url)
     await gate
-    return { status: 200, body: who('81.2.69.142', 'Europe/London') }
+    return { status: 200, body: plain('81.2.69.142', 'Europe/London') }
   }
   const sessions = Array.from({ length: 50 }, () => client.session({ ip: '81.2.69.142' }))
   const all = Promise.all(sessions.map((s) => s.resolveExit(get)))
@@ -327,7 +327,7 @@ test('a lookup that ends because the signal aborted is kept nowhere', async () =
   await s.resolveExit(dying, undefined, ctl.signal)
   assert.equal(exits.size, 0)
   assert.equal((await tagsWire(s, srv)).timezone, undefined)
-  const net = new Net({ 'https://ipwho.is/81.2.69.142': who('81.2.69.142', 'Europe/London') })
+  const net = new Net({ 'https://get.geojs.io/v1/ip/geo/81.2.69.142.json': plain('81.2.69.142', 'Europe/London') })
   await s.resolveExit(net.get) // the session was not marked resolved: the next call asks again
   assert.equal(net.asked.length, 1)
   assert.equal((await tagsWire(s, srv)).timezone, 'Europe/London')

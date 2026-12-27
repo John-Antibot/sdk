@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/John-Antibot/sdk/datadome"
 )
 
 // DefaultEndpoint is the hosted API base used when Config.Endpoint is empty.
@@ -42,6 +44,9 @@ type Config struct {
 	OrgKey     string
 	Timeout    time.Duration
 	HTTPClient HTTPDoer
+	// NoExitZone turns the zone lookup off: by default a call without a Timezone asks free geolocation services, directly,
+	// which zone its IP is in (once per address).
+	NoExitZone bool
 }
 
 // Client sends API calls and is safe for concurrent use.
@@ -51,6 +56,7 @@ type Client struct {
 	orgKey   string
 	timeout  time.Duration
 	http     HTTPDoer
+	exitZone func(context.Context, string) string // nil: nothing is looked up
 }
 
 // New builds a Client.
@@ -67,11 +73,24 @@ func New(config Config) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Transport: &http.Transport{}}
 	}
-	return &Client{endpoint: endpoint, apiKey: config.APIKey, orgKey: config.OrgKey, timeout: timeout, http: httpClient}, nil
+	c := &Client{endpoint: endpoint, apiKey: config.APIKey, orgKey: config.OrgKey, timeout: timeout, http: httpClient}
+	if !config.NoExitZone {
+		c.exitZone = datadome.ExitZone
+	}
+	return c, nil
 }
 
 // Endpoint returns the configured API base URL.
 func (c *Client) Endpoint() string { return c.endpoint }
+
+// zone is what a call reports as its timezone: the caller's, else that of the address the payload is posted from. "" leaves
+// the API to place the address.
+func (c *Client) zone(ctx context.Context, timezone, ip string) string {
+	if timezone != "" || c.exitZone == nil {
+		return timezone
+	}
+	return c.exitZone(ctx, ip)
+}
 
 // ScriptHash is a script's SHA-256 as ScriptHash fields take it: the digest of its bytes in lowercase hex.
 func ScriptHash(script string) string {
@@ -89,7 +108,7 @@ func (c *Client) GenerateSensor(ctx context.Context, in *SensorInput) (*PayloadR
 		return nil, errors.New("akamai: a sensor needs ip, acceptLanguage, abck and bmsz")
 	}
 	return c.chained(ctx, "/sensor", chain{in.Script, in.ScriptHash, in.Context, in.PageURL, in.PageHTML, in.ScriptURL, in.UserAgent, in.Session}, map[string]string{
-		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "abck": in.Abck, "bmsz": in.Bmsz, "version": in.Version,
+		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "abck": in.Abck, "bmsz": in.Bmsz, "version": in.Version, "timezone": in.Timezone,
 	})
 }
 
@@ -103,7 +122,7 @@ func (c *Client) GenerateSBSD(ctx context.Context, in *SBSDInput) (*PayloadResul
 		return nil, errors.New("akamai: sbsd needs ip, acceptLanguage, uuid and o")
 	}
 	return c.chained(ctx, "/sbsd", chain{in.Script, in.ScriptHash, in.Context, in.PageURL, in.PageHTML, in.ScriptURL, in.UserAgent, in.Session}, map[string]string{
-		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "uuid": in.UUID, "o": in.O,
+		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "uuid": in.UUID, "o": in.O, "timezone": in.Timezone,
 	})
 }
 
@@ -116,7 +135,7 @@ func (c *Client) GenerateTelemetry(ctx context.Context, in *TelemetryInput) (*Pa
 		return nil, errors.New("akamai: telemetry needs ip, acceptLanguage, abck and bmsz")
 	}
 	return c.chained(ctx, "/telemetry", chain{in.Script, in.ScriptHash, in.Context, in.PageURL, in.PageHTML, in.ScriptURL, in.UserAgent, in.Session}, map[string]string{
-		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "abck": in.Abck, "bmsz": in.Bmsz, "j": in.J, "version": in.Version,
+		"ip": in.IP, "acceptLanguage": in.AcceptLanguage, "abck": in.Abck, "bmsz": in.Bmsz, "j": in.J, "version": in.Version, "timezone": in.Timezone,
 	})
 }
 
@@ -142,6 +161,7 @@ func (c *Client) GeneratePixel(ctx context.Context, in *PixelInput) (*PixelResul
 	body := nonEmpty(map[string]string{
 		"script": in.Script, "htmlVar": in.HTMLVar, "scriptVar": in.ScriptVar, "scriptUrl": in.ScriptURL, "pageUrl": in.PageURL,
 		"userAgent": in.UserAgent, "ip": in.IP, "acceptLanguage": in.AcceptLanguage, "session": in.Session,
+		"timezone": c.zone(ctx, in.Timezone, in.IP),
 	})
 	var out PixelResult
 	if err := c.post(ctx, "/pixel", body, &out); err != nil {
@@ -169,6 +189,9 @@ func (c *Client) chained(ctx context.Context, route string, ch chain, fields map
 	}
 	fields["pageUrl"], fields["pageHtml"], fields["scriptUrl"] = ch.pageURL, ch.pageHTML, ch.scriptURL
 	fields["userAgent"], fields["session"] = ch.userAgent, ch.session
+	if ip := fields["ip"]; ip != "" { // telemetry-params posts nothing and has none
+		fields["timezone"] = c.zone(ctx, fields["timezone"], ip)
+	}
 	switch {
 	case ch.context != "":
 		fields["context"] = ch.context

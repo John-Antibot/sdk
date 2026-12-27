@@ -28,6 +28,10 @@ type PayloadInput struct {
 	UserAgent string
 	// IP is the address the /tl request will be posted from.
 	IP string
+	// Timezone is the zone of IP's place: America/New_York, America/Chicago, America/Denver, America/Los_Angeles or
+	// America/Phoenix, the ones a payload runs in. Optional: left out, the client looks IP up (see Config.NoExitZone) and
+	// sends the zone when it is one of these; otherwise the API picks one.
+	Timezone string
 	// AcceptLanguage is sent by that browser, for example en-US,en;q=0.9.
 	AcceptLanguage string
 	// Session keeps one browser identity across calls. Leave empty for
