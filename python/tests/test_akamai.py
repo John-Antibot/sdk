@@ -10,7 +10,7 @@ from typing import Any, List
 import pytest
 
 import john_antibot as ja
-from john_antibot import akamai
+from john_antibot import _exit, akamai
 from john_antibot._sec_cpt import _answer_count, _math_random, _pow_hit, _pow_payload
 
 from .conftest import API
@@ -204,3 +204,34 @@ def test_page_vectors():
         assert got == p["pixel"], p["name"]
     for p in VECTORS["pixelScripts"]:
         assert akamai.parse_pixel_script_var(p["script"]) == p["want"], p["name"]
+
+
+def test_a_call_without_a_timezone_reports_the_zone_of_its_ip(make, monkeypatch):
+    asked: List[str] = []
+
+    def get(url: str, timeout: float):
+        asked.append(url)
+        ip = url.rsplit("/", 1)[1][: -len(".json")]
+        zone = "America/Los_Angeles" if ip == "93.0.0.9" else "Europe/London"
+        return 200, json.dumps({"ip": ip, "timezone": zone}).encode()
+
+    async def aget(url: str, timeout: float):
+        return get(url, timeout)
+
+    monkeypatch.setattr(_exit, "_direct_get", get)
+    monkeypatch.setattr(_exit, "_adirect_get", aget)
+    api = API({ROUTE: OK, "POST /v1/kasada/payload": {"payloadBase64": "AQ==", "tlUrl": "https://e/tl"}})
+    call = {**SENSOR, "ip": "93.0.0.9"}
+    client = make(ja.Akamai, api)
+    client.generate_sensor(**call)
+    client.generate_sensor(**call, timezone="Asia/Tokyo")
+    make(ja.Akamai, api, no_exit_zone=True).generate_sensor(**call)
+    ks = make(ja.Kasada, api)
+    payload = dict(script="ips", ips_link="/x", page_url="https://e/", accept_language="en")
+    ks.generate_payload(**payload, ip="93.0.0.9")
+    # Kasada runs US zones only: a London exit sends none, and a given zone goes as it is.
+    ks.generate_payload(**payload, ip="93.0.0.10")
+    ks.generate_payload(**payload, ip="93.0.0.10", timezone="America/Chicago")
+    zones = [s.body.get("timezone") for s in api.seen]
+    assert zones == ["America/Los_Angeles", "Asia/Tokyo", None, "America/Los_Angeles", None, "America/Chicago"]
+    assert asked == ["https://get.geojs.io/v1/ip/geo/93.0.0.9.json", "https://get.geojs.io/v1/ip/geo/93.0.0.10.json"]

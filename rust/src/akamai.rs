@@ -57,6 +57,13 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Client(Arc<Core>);
 
 impl Builder<Client> {
+    /// Turns the zone lookup off: by default a call without a `timezone` asks free geolocation services, directly, which zone
+    /// its `ip` is in (once per address).
+    pub fn no_exit_zone(mut self) -> Self {
+        self.no_exit_zone = true;
+        self
+    }
+
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
         Ok(Client(Arc::new(self.core(
@@ -96,6 +103,9 @@ pub struct SensorInput {
     pub user_agent: Option<String>,
     /// The address the payload will be posted from.
     pub ip: String,
+    /// The IANA zone of `ip`'s place, such as `Europe/London`. `None`: the client looks it up (see
+    /// [`Builder::no_exit_zone`]), and the API places `ip` when the client cannot.
+    pub timezone: Option<String>,
     /// That browser's Accept-Language value.
     pub accept_language: String,
     /// The value of the `_abck` cookie, as your cookie jar holds it now.
@@ -127,6 +137,9 @@ pub struct SbsdInput {
     pub user_agent: Option<String>,
     /// The address the payload will be posted from.
     pub ip: String,
+    /// The IANA zone of `ip`'s place, such as `Europe/London`. `None`: the client looks it up (see
+    /// [`Builder::no_exit_zone`]), and the API places `ip` when the client cannot.
+    pub timezone: Option<String>,
     /// That browser's Accept-Language value.
     pub accept_language: String,
     /// The `v` parameter of `script_url`.
@@ -156,6 +169,9 @@ pub struct TelemetryInput {
     pub user_agent: Option<String>,
     /// The address the request will be sent from.
     pub ip: String,
+    /// The IANA zone of `ip`'s place, such as `Europe/London`. `None`: the client looks it up (see
+    /// [`Builder::no_exit_zone`]), and the API places `ip` when the client cannot.
+    pub timezone: Option<String>,
     /// That browser's Accept-Language value.
     pub accept_language: String,
     /// The value of the `_abck` cookie.
@@ -210,6 +226,9 @@ pub struct PixelInput {
     pub user_agent: Option<String>,
     /// The address the payload will be posted from.
     pub ip: String,
+    /// The IANA zone of `ip`'s place, such as `Europe/London`. `None`: the client looks it up (see
+    /// [`Builder::no_exit_zone`]), and the API places `ip` when the client cannot.
+    pub timezone: Option<String>,
     /// That browser's Accept-Language value.
     pub accept_language: String,
     /// Continue a browser identity from an earlier result.
@@ -325,12 +344,13 @@ impl Client {
             "akamai: a sensor needs ip, accept_language, abck and bmsz",
         )?;
         put(&mut body, "version", input.version.as_deref());
+        put(&mut body, "timezone", input.timezone.as_deref());
         self.chained("/sensor", chain!(input), body).await
     }
 
     /// The next SBSD body. Post `{"body": payload}` as `application/json` to `script_url` without its query (keep `?t=…`).
     pub async fn generate_sbsd(&self, input: SbsdInput) -> Result<PayloadResult> {
-        let body = required(
+        let mut body = required(
             &[
                 ("ip", &input.ip),
                 ("acceptLanguage", &input.accept_language),
@@ -339,6 +359,7 @@ impl Client {
             ],
             "akamai: sbsd needs ip, accept_language, uuid and o",
         )?;
+        put(&mut body, "timezone", input.timezone.as_deref());
         self.chained("/sbsd", chain!(input), body).await
     }
 
@@ -355,6 +376,7 @@ impl Client {
         )?;
         put(&mut body, "j", input.j.as_deref());
         put(&mut body, "version", input.version.as_deref());
+        put(&mut body, "timezone", input.timezone.as_deref());
         self.chained("/telemetry", chain!(input), body).await
     }
 
@@ -386,6 +408,8 @@ impl Client {
         put(&mut body, "scriptVar", input.script_var.as_deref());
         put(&mut body, "userAgent", input.user_agent.as_deref());
         put(&mut body, "session", input.session.as_deref());
+        let zone = self.0.zone(input.timezone.as_deref(), &input.ip, &[]).await;
+        put(&mut body, "timezone", zone.as_deref());
         let out: PixelResult = self.0.post("/pixel", body).await?;
         if out.payload.is_empty() || out.post_url.is_empty() {
             return Err(without_payload());
@@ -418,6 +442,15 @@ impl Client {
         put(&mut body, "scriptUrl", Some(chain.script_url));
         put(&mut body, "userAgent", chain.user_agent);
         put(&mut body, "session", chain.session);
+        // (telemetry-params posts nothing and names no address)
+        if let Some(ip) = body.get("ip").and_then(Value::as_str).map(String::from) {
+            let given = body
+                .get("timezone")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let zone = self.0.zone(given.as_deref(), &ip, &[]).await;
+            put(&mut body, "timezone", zone.as_deref());
+        }
         match (context, hash) {
             (Some(context), _) => put(&mut body, "context", Some(context)),
             (None, Some(hash)) => put(&mut body, "scriptHash", Some(hash)),

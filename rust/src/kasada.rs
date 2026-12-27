@@ -35,11 +35,28 @@ use crate::{Error, Result};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The zones the service runs a payload in. It refuses any other as `timezone`, so a looked-up zone outside them is not sent,
+/// and the service picks one.
+const ZONES: [&str; 5] = [
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Phoenix",
+];
+
 /// Sends API calls. Cheap to clone; safe to share across tasks.
 #[derive(Debug, Clone)]
 pub struct Client(Arc<Core>);
 
 impl Builder<Client> {
+    /// Turns the zone lookup off: by default a payload without a `timezone` asks free geolocation services, directly, which zone
+    /// its `ip` is in (once per address).
+    pub fn no_exit_zone(mut self) -> Self {
+        self.no_exit_zone = true;
+        self
+    }
+
     /// Builds the client.
     pub fn build(self) -> Result<Client> {
         Ok(Client(Arc::new(self.core(
@@ -66,6 +83,10 @@ pub struct PayloadInput {
     pub user_agent: String,
     /// The address the resulting `/tl` request will be posted from.
     pub ip: String,
+    /// The zone of `ip`'s place: `America/New_York`, `America/Chicago`, `America/Denver`, `America/Los_Angeles` or
+    /// `America/Phoenix`, the ones a payload runs in. `None`: the client looks `ip` up (see [`Builder::no_exit_zone`]) and
+    /// sends the zone when it is one of these; otherwise the API picks one.
+    pub timezone: Option<String>,
     /// That browser's Accept-Language value.
     pub accept_language: String,
     /// Continue a browser identity from an earlier result.
@@ -353,6 +374,11 @@ impl Client {
         put(&mut body, "ip", Some(&input.ip));
         put(&mut body, "acceptLanguage", Some(&input.accept_language));
         put(&mut body, "session", input.session.as_deref());
+        let zone = self
+            .0
+            .zone(input.timezone.as_deref(), &input.ip, &ZONES)
+            .await;
+        put(&mut body, "timezone", zone.as_deref());
         let wire: WireResult = self.0.post("/payload", body).await?;
         let payload = base64::engine::general_purpose::STANDARD
             .decode(&wire.payload_base64)

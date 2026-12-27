@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from ._exit import aexit_zone, exit_zone
 from ._http import Call, Op, _Async, _Sync
 
 __all__ = ["AsyncKasada", "CDParams", "Kasada", "PayloadResult", "VersionResult"]
@@ -113,6 +114,11 @@ class PayloadResult:
     user_agent: str = ""
 
 
+# The zones the service runs a payload in. It refuses any other as timezone, so a looked-up zone outside them is not sent, and
+# the service picks one.
+_ZONES = frozenset({"America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Phoenix"})
+
+
 def _text(data: Dict[str, Any], key: str) -> str:
     value = data.get(key)
     return value if isinstance(value, str) else ""
@@ -128,6 +134,7 @@ def _body(
     html: str = "",
     ips_link: str = "",
     session: str = "",
+    timezone: str = "",
 ) -> Dict[str, Any]:
     if not script or not page_url or not ip or not accept_language or not (html or ips_link):
         raise ValueError("kasada: a payload needs script, html or ips_link, page_url, ip and accept_language")
@@ -145,6 +152,8 @@ def _body(
         body["ipsLink"] = ips_link
     if session:
         body["session"] = session
+    if timezone:
+        body["timezone"] = timezone
     return body
 
 
@@ -196,10 +205,27 @@ def _generate(body: Dict[str, Any]) -> Op[PayloadResult]:
 
 
 class Kasada(_Sync):
-    """Kasada client: fetch and post with your client; this computes /tl."""
+    """Kasada client: fetch and post with your client; this computes /tl.
+
+    ``generate_payload`` takes ``timezone``, the zone of ``ip``: America/New_York, America/Chicago, America/Denver,
+    America/Los_Angeles or America/Phoenix, the ones a payload runs in. Left out, the client looks ``ip`` up (free geolocation
+    services, asked directly, once per address; ``no_exit_zone=True`` turns that off) and sends the zone when it is one of these;
+    otherwise the API picks one.
+    """
 
     _service = SERVICE
     _default_timeout = 60.0
+
+    def __init__(self, api_key: str, *, no_exit_zone: bool = False, **options: Any) -> None:
+        super().__init__(api_key, **options)
+        self._no_exit_zone = no_exit_zone
+
+    def _zone(self, timezone: str, ip: str) -> str:
+        """The caller's timezone, else that of the address /tl is posted from; "" leaves the API to place it."""
+        if timezone or self._no_exit_zone:
+            return timezone
+        found = exit_zone(ip)
+        return found if found in _ZONES else ""
 
     def version(
         self,
@@ -232,10 +258,12 @@ class Kasada(_Sync):
         html: str = "",
         ips_link: str = "",
         session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         body = _body(
             script=script, page_url=page_url, user_agent=user_agent, ip=ip,
             accept_language=accept_language, html=html, ips_link=ips_link, session=session,
+            timezone=self._zone(timezone, ip),
         )
         return self._run(_generate(body))
 
@@ -245,6 +273,17 @@ class AsyncKasada(_Async):
 
     _service = SERVICE
     _default_timeout = 60.0
+
+    def __init__(self, api_key: str, *, no_exit_zone: bool = False, **options: Any) -> None:
+        super().__init__(api_key, **options)
+        self._no_exit_zone = no_exit_zone
+
+    async def _zone(self, timezone: str, ip: str) -> str:
+        """The caller's timezone, else that of the address /tl is posted from; "" leaves the API to place it."""
+        if timezone or self._no_exit_zone:
+            return timezone
+        found = await aexit_zone(ip)
+        return found if found in _ZONES else ""
 
     async def version(
         self,
@@ -277,9 +316,11 @@ class AsyncKasada(_Async):
         html: str = "",
         ips_link: str = "",
         session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         body = _body(
             script=script, page_url=page_url, user_agent=user_agent, ip=ip,
             accept_language=accept_language, html=html, ips_link=ips_link, session=session,
+            timezone=await self._zone(timezone, ip),
         )
         return await self._run(_generate(body))

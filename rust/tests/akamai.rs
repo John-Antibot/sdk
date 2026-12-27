@@ -13,6 +13,7 @@ fn client(m: &Mock) -> akamai::Client {
     akamai::Client::builder("key")
         .org_key("org")
         .endpoint(format!("{}/", m.url))
+        .no_exit_zone() // nothing leaves the test
         .build()
         .unwrap()
 }

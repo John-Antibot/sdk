@@ -8,6 +8,7 @@ fn client(m: &Mock) -> kasada::Client {
     kasada::Client::builder("key")
         .org_key("org")
         .endpoint(format!("{}/", m.url))
+        .no_exit_zone() // nothing leaves the test
         .build()
         .unwrap()
 }

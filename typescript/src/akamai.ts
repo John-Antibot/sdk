@@ -1,5 +1,6 @@
 // Akamai Bot Manager. Your client fetches the page and its scripts and posts every payload itself; the API makes the payloads.
 // The SEC-CPT (428) challenge is computed locally: see sec-cpt.ts.
+import { exitZone } from './exit.ts'
 import { Transport, isScriptRequired, type CallOptions, type ClientOptions } from './http.ts'
 import { sha256Hex } from './sha256.ts'
 
@@ -35,6 +36,11 @@ export interface AkamaiPosting {
   ip: string
   /** That browser's Accept-Language value. */
   acceptLanguage: string
+  /**
+   * The IANA zone of `ip`'s place, such as `Europe/London`. Optional: left out, the client looks it up (see `noExitZone`), and
+   * the API places `ip` when the client cannot.
+   */
+  timezone?: string
 }
 
 export interface AkamaiSensorInput extends AkamaiChainInput, AkamaiPosting {
@@ -106,12 +112,28 @@ export interface AkamaiPixelResult extends AkamaiReply {
 /** A script's SHA-256 as `scriptHash` takes it: the digest of its bytes in lowercase hex. */
 export const scriptHash = (script: string): string => sha256Hex(script)
 
+export interface AkamaiOptions extends ClientOptions {
+  /**
+   * Turns the zone lookup off: by default a call without a `timezone` asks free geolocation services, directly, which zone its `ip`
+   * is in (once per address).
+   */
+  noExitZone?: boolean
+}
+
 /** Akamai payloads: your client fetches and posts; this makes what it posts. */
 export class Akamai {
   readonly #http: Transport
+  readonly #noExitZone: boolean
 
-  constructor(options: ClientOptions = {}) {
+  constructor(options: AkamaiOptions = {}) {
     this.#http = new Transport('akamai', options, 60_000)
+    this.#noExitZone = !!options.noExitZone
+  }
+
+  /** The caller's `timezone`, else that of the address the payload is posted from; `undefined` leaves the API to place it. */
+  async #zone(timezone: string | undefined, ip: string, signal?: AbortSignal): Promise<string | undefined> {
+    if (timezone || this.#noExitZone) return timezone
+    return (await exitZone(ip, signal)) || undefined
   }
 
   get endpoint(): string {
@@ -153,7 +175,8 @@ export class Akamai {
     if (!script || !htmlVar || !scriptUrl || !pageUrl || !ip || !acceptLanguage) {
       throw new Error('akamai: a pixel needs script, htmlVar, scriptUrl, pageUrl, ip and acceptLanguage')
     }
-    const body = present({ script, htmlVar, scriptVar, scriptUrl, pageUrl, userAgent, ip, acceptLanguage, session })
+    const timezone = await this.#zone(input.timezone, ip, signal)
+    const body = present({ script, htmlVar, scriptVar, scriptUrl, pageUrl, userAgent, ip, acceptLanguage, session, timezone })
     const out = await this.#http.call<AkamaiPixelResult>('POST', '/v1/akamai/pixel', body, signal)
     if (!out.payload || !out.postUrl) throw new Error('akamai: the API answered without a payload')
     return out
@@ -168,7 +191,9 @@ export class Akamai {
     if (!script && !scriptHash && !context) throw new Error('akamai: a call needs script, scriptHash or context')
     if (!pageUrl || !scriptUrl) throw new Error('akamai: a call needs pageUrl and scriptUrl')
     const named = context ? { context } : scriptHash ? { scriptHash } : { script }
-    const body = present({ ...fields, ...named, pageUrl, pageHtml, scriptUrl, userAgent, session })
+    // telemetry-params posts nothing and names no address
+    const timezone = fields.ip ? await this.#zone((input as Partial<AkamaiPosting>).timezone, fields.ip, signal) : undefined
+    const body = present({ ...fields, ...named, pageUrl, pageHtml, scriptUrl, userAgent, session, timezone })
     const send = (b: Record<string, string>) => this.#http.call<AkamaiPayloadResult>('POST', `/v1/akamai/${task}`, b, signal)
     let out: AkamaiPayloadResult
     try {

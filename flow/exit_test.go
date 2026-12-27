@@ -86,15 +86,17 @@ func tags() *datadome.TagsInput {
 	return &datadome.TagsInput{Event: datadome.EventCH, Cookie: "c", SiteKey: "k", Referer: "https://www.seatgeek.com/"}
 }
 
-const ownWho = "https://ipwho.is/"
+const ownLookup = "https://get.geojs.io/v1/ip/geo.json"
 
-func whoBody(ip, zone string) string {
-	return `{"ip":"` + ip + `","success":true,"timezone":{"id":"` + zone + `"}}`
+func lookupAt(ip string) string { return "https://get.geojs.io/v1/ip/geo/" + ip + ".json" }
+
+func geoBody(ip, zone string) string {
+	return `{"ip":"` + ip + `","timezone":"` + zone + `"}`
 }
 
 func TestFlowSendsTheExitsZone(t *testing.T) {
 	c, last := service(t)
-	x := &exitTransport{geo: map[string]string{ownWho: whoBody("81.2.69.142", "Europe/London")}}
+	x := &exitTransport{geo: map[string]string{ownLookup: geoBody("81.2.69.142", "Europe/London")}}
 	s := c.Session(datadome.Session{})
 	if _, err := SendTags(context.Background(), x, s, "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
@@ -104,7 +106,7 @@ func TestFlowSendsTheExitsZone(t *testing.T) {
 	}
 	// The lookup is a cookie-free JSON fetch, sent before the generator call.
 	first := x.requests[0]
-	if first.URL != ownWho || first.Method != "GET" {
+	if first.URL != ownLookup || first.Method != "GET" {
 		t.Fatalf("first request %s %s", first.Method, first.URL)
 	}
 	for _, h := range first.Headers {
@@ -123,7 +125,7 @@ func TestFlowSendsTheExitsZone(t *testing.T) {
 
 func TestFlowUsesTheCookieFreeCapability(t *testing.T) {
 	c, _ := service(t)
-	x := &exitTransport{geo: map[string]string{ownWho: whoBody("81.2.69.142", "Europe/London")}}
+	x := &exitTransport{geo: map[string]string{ownLookup: geoBody("81.2.69.142", "Europe/London")}}
 	if _, err := SendTags(context.Background(), cookieFreeTransport{x}, c.Session(datadome.Session{}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +136,8 @@ func TestFlowUsesTheCookieFreeCapability(t *testing.T) {
 
 func TestFlowFollowsARotatedTransport(t *testing.T) {
 	c, last := service(t)
-	london := &exitTransport{geo: map[string]string{ownWho: whoBody("81.2.69.142", "Europe/London")}}
-	paris := &exitTransport{geo: map[string]string{ownWho: whoBody("82.2.3.4", "Europe/Paris")}}
+	london := &exitTransport{geo: map[string]string{ownLookup: geoBody("81.2.69.142", "Europe/London")}}
+	paris := &exitTransport{geo: map[string]string{ownLookup: geoBody("82.2.3.4", "Europe/Paris")}}
 	dead := &exitTransport{} // every geolocation service is down through this exit
 	s := c.Session(datadome.Session{})
 	for i, st := range []struct {
@@ -159,7 +161,7 @@ func TestFlowFollowsARotatedTransport(t *testing.T) {
 
 func TestFlowDoesNotLookUpWhenTheCallerNamedTheZoneOrOptedOut(t *testing.T) {
 	c, last := service(t)
-	x := &exitTransport{geo: map[string]string{ownWho: whoBody("81.2.69.142", "Europe/London")}}
+	x := &exitTransport{geo: map[string]string{ownLookup: geoBody("81.2.69.142", "Europe/London")}}
 	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{Timezone: "Asia/Tokyo"}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -193,11 +195,11 @@ func freshIP() string {
 func TestFlowAsksAboutTheSessionIP(t *testing.T) {
 	c, last := service(t)
 	ip := freshIP()
-	x := &exitTransport{geo: map[string]string{"https://ipwho.is/" + ip: whoBody(ip, "America/New_York")}}
+	x := &exitTransport{geo: map[string]string{lookupAt(ip): geoBody(ip, "America/New_York")}}
 	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if w := last(); w["timezone"] != "America/New_York" || w["ip"] != ip || x.requests[0].URL != "https://ipwho.is/"+ip {
+	if w := last(); w["timezone"] != "America/New_York" || w["ip"] != ip || x.requests[0].URL != lookupAt(ip) {
 		t.Fatalf("%v %v %s", w["timezone"], w["ip"], x.requests[0].URL)
 	}
 }
@@ -206,7 +208,7 @@ func TestFlowAsksAboutTheSessionIP(t *testing.T) {
 // transport, as a second task would) makes no request and sends the zone the first one found.
 func TestASecondSessionAtTheSameAddressMakesNoRequest(t *testing.T) {
 	ip := freshIP()
-	geo := map[string]string{"https://ipwho.is/" + ip: whoBody(ip, "Europe/Paris")}
+	geo := map[string]string{lookupAt(ip): geoBody(ip, "Europe/Paris")}
 	c1, last1 := service(t)
 	x1 := &exitTransport{geo: geo}
 	if _, err := SendTags(context.Background(), x1, c1.Session(datadome.Session{IP: ip}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
@@ -233,7 +235,7 @@ func TestASecondSessionAtTheSameAddressMakesNoRequest(t *testing.T) {
 func TestASessionThatDiscoveredTheAddressFeedsTheNext(t *testing.T) {
 	ip := freshIP()
 	c, last := service(t)
-	x := &exitTransport{geo: map[string]string{ownWho: whoBody(ip, "Asia/Tokyo")}}
+	x := &exitTransport{geo: map[string]string{ownLookup: geoBody(ip, "Asia/Tokyo")}}
 	if _, err := SendTags(context.Background(), x, c.Session(datadome.Session{}), "https://www.seatgeek.com/js/", tags(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -262,9 +264,9 @@ func TestEveryFlowCallResolvesTheExit(t *testing.T) {
 			return err
 		},
 	} {
-		x := &exitTransport{geo: map[string]string{ownWho: whoBody("81.2.69.142", "Europe/London")}}
+		x := &exitTransport{geo: map[string]string{ownLookup: geoBody("81.2.69.142", "Europe/London")}}
 		_ = run(x, c.Session(datadome.Session{})) // the challenge page is not served: the call fails after the lookup
-		if len(x.requests) < 2 || x.requests[0].URL != ownWho || strings.Contains(x.requests[1].URL, "ipwho") {
+		if len(x.requests) < 2 || x.requests[0].URL != ownLookup || strings.Contains(x.requests[1].URL, "ipwho") {
 			t.Errorf("%s: requests %v", name, urls(x.requests))
 		}
 	}

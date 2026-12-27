@@ -3,7 +3,7 @@
 TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.14.0/john-antibot-sdk-0.14.0.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.15.0/john-antibot-sdk-0.15.0.tgz
 ```
 
 | Class | |
@@ -45,7 +45,7 @@ const slider = await session.generateSlider({ html, captchaUrl, script })
 
 Use one session per proxy and cookie jar, and send `session.userAgent` on every request. `challengeScriptUrl(html)` is the script to load right after the page and pass as `script` (`""`: the page inlines it).
 
-**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `await session.resolveExit(get, key)` once per exit: `get(url, signal)` makes one cookie-free GET through your own exit (your proxy) and returns `{ status, body }`, and the SDK asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead; answers are kept per address for the whole process, see below), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, change `session.ip`, call `session.exitChanged()` or pass another `key`; the next `resolveExit` looks it up. Leave `resolveExit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookupExit(get, ip?)` is the lookup alone.
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (the interstitial answers `t=bv`). Call `await session.resolveExit(get, key)` once per exit: `get(url, signal)` makes one cookie-free GET through your own exit (your proxy) and returns `{ status, body }`, and the SDK asks free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io; HTTPS, 3 s each) which zone the exit is in. One request answers the address and the zone. The session then sends `timezone` and `ip` with every call. The zone the session reports, in this order: your `timezone` (used as is, nothing is looked up), the zone found for the exit (once per exit; set `ip` to ask about that address instead; answers are kept per address for the whole process, see below), none: an exit that could not be placed goes out with its address (the service places it) and never with the zone of an exit the session left, and with no usable address the service takes its default US zone. When the exit changes, change `session.ip`, call `session.exitChanged()` or pass another `key`; the next `resolveExit` looks it up. Leave `resolveExit` out to opt out of the extra requests and set `timezone` or `ip` yourself. `lookupExit(get, ip?)` is the lookup alone.
 
 **The zone of an address is looked up once per process.** The answer is kept per exit *address*, not per proxy, transport or session (a rotating gateway is a different address each session, and one address reached through two proxies is one address), for 24 hours; "no service could place it" is kept for 5 minutes. At most 4096 addresses are held (two generations of 2048, a few hundred KB in all: what is in use stays, what is not falls out), so memory does not grow with the number of sessions, clients or tasks, and sessions that ask about one address at the same time share one request. A lookup that ends because your `signal` aborted is never kept (it says nothing about the address), and `session.exitChanged()` only makes that session forget its own exit: it does not clear this memory. With `ip` set the memory is read before any request; without it the address is unknown until the exit says it, so that one request cannot be skipped: its answer is kept for the address it names, and a later session that sets `ip` to that address asks nothing.
 
@@ -183,6 +183,8 @@ const version = await kasada.version({ script: pjs, pageUrl })
 // version.version is the x-kpsdk-v value for /fp.
 ```
 
+`timezone` is the zone of the address you post from: `America/New_York`, `America/Chicago`, `America/Denver`, `America/Los_Angeles` or `America/Phoenix`, the ones a payload runs in. Left out, the client looks `ip` up (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address) and sends the zone when it is one of these; otherwise the API picks one. `noExitZone: true` turns the lookup off.
+
 ## Akamai
 
 Your client fetches the page and its Akamai scripts; we run them and return what your client posts, from the IP you name.
@@ -217,6 +219,7 @@ The chain is `pageUrl`, `scriptUrl` and `script`, `scriptHash` or `context`, wit
 - The first call of a page load sends `script` (or `scriptHash(script)` as `scriptHash`, once the API has seen that body). Each later call sends the last result's `context`. A new page load, and every SBSD block page, starts a new chain.
 - Keep `script` set on later calls. When the API answers `422 script_required` (free) the client sends the call again with it; without it you get `isScriptRequired(err)`.
 - Send a result's `session` in the next call, also when it starts another chain.
+- **Zone.** `timezone` is the IANA zone of the address you post from, which has to match it. Left out, the client looks `ip` up itself (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address), and the API places the address when it cannot. `new Akamai({ noExitZone: true })` turns the lookup off.
 
 Page parsing: `parseSensorScript`, `parseSbsdScript`, `parsePixel` (each `(html, pageUrl)`) and `parsePixelScriptVar(script)`; `undefined` when the page has none.
 

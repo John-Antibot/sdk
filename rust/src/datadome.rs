@@ -37,7 +37,11 @@ use crate::{Error, Result};
 mod exit;
 mod page;
 use exit::ExitState;
-pub use exit::{EXIT_LOOKUP_TIMEOUT, Exit, GetReply, lookup_exit, public_address, usable_zone};
+#[cfg(test)]
+pub(crate) use exit::shared as exit_memory;
+pub use exit::{
+    EXIT_LOOKUP_TIMEOUT, Exit, GetReply, exit_zone, lookup_exit, public_address, usable_zone,
+};
 pub use page::*;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);

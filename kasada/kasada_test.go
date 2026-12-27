@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(
 func TestGeneratePayload(t *testing.T) {
 	var seenPath, seenKey string
 	var seenBody map[string]any
-	client, err := New(Config{APIKey: "key", HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, err := New(Config{NoExitZone: true, APIKey: "key", HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		seenPath, seenKey = req.URL.Path, req.Header.Get("x-api-key")
 		data, _ := io.ReadAll(req.Body)
 		_ = json.Unmarshal(data, &seenBody)
@@ -46,7 +47,7 @@ func TestGeneratePayload(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	var seenPath string
-	client, _ := New(Config{HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, _ := New(Config{NoExitZone: true, HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		seenPath = req.URL.Path
 		return &http.Response{
 			StatusCode: 200,
@@ -63,7 +64,7 @@ func TestVersion(t *testing.T) {
 }
 
 func TestGeneratePayloadError(t *testing.T) {
-	client, _ := New(Config{HTTPClient: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+	client, _ := New(Config{NoExitZone: true, HTTPClient: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 402, Body: io.NopCloser(strings.NewReader(`{"error":"balance"}`))}, nil
 	})})
 	_, err := client.GeneratePayload(context.Background(), &PayloadInput{
@@ -135,7 +136,7 @@ func TestCDHeader(t *testing.T) {
 }
 
 func TestVersionReadsCDParams(t *testing.T) {
-	client, _ := New(Config{HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, _ := New(Config{NoExitZone: true, HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
 			`{"version":"j-1.2.1020","payload":"j-1.2.1020","cd":{"difficulty":10,"subchallengeCount":2,"cryptoCustomerKey":"k","seedSuffix":"","label":"tp-v2-input","ctPrefix":true},"session":"s1","userAgent":"UA"}`))}, nil
 	})})
@@ -150,7 +151,7 @@ func TestVersionReadsCDParams(t *testing.T) {
 
 func TestGeneratePayloadWithoutUserAgent(t *testing.T) {
 	var seenBody map[string]any
-	client, _ := New(Config{HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	client, _ := New(Config{NoExitZone: true, HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		data, _ := io.ReadAll(req.Body)
 		_ = json.Unmarshal(data, &seenBody)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
@@ -167,5 +168,29 @@ func TestGeneratePayloadWithoutUserAgent(t *testing.T) {
 	}
 	if out.UserAgent != "Chrome 158 as the service picked it" {
 		t.Fatalf("result = %+v", out)
+	}
+}
+
+func TestPayloadReportsTheZoneOfItsIP(t *testing.T) {
+	var sent []string
+	client, _ := New(Config{NoExitZone: true, HTTPClient: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var body map[string]string
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		sent = append(sent, body["timezone"])
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"payloadBase64":"AQ==","tlUrl":"https://e/tl"}`))}, nil
+	})})
+	// The service runs US zones only: one found elsewhere is not sent.
+	client.exitZone = func(_ context.Context, ip string) string {
+		return map[string]string{"203.0.113.1": "America/Los_Angeles", "198.51.100.7": "Europe/London"}[ip]
+	}
+	in := &PayloadInput{Script: "ips", IpsLink: "/x", PageURL: "https://e/", AcceptLanguage: "en"}
+	for _, step := range []struct{ timezone, ip string }{{"", "203.0.113.1"}, {"America/Chicago", "203.0.113.1"}, {"", "198.51.100.7"}} {
+		in.Timezone, in.IP = step.timezone, step.ip
+		if _, err := client.GeneratePayload(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"America/Los_Angeles", "America/Chicago", ""}; !reflect.DeepEqual(sent, want) {
+		t.Fatalf("zones %q, want %q", sent, want)
 	}
 }

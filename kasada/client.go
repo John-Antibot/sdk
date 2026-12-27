@@ -15,8 +15,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/John-Antibot/sdk/datadome"
 )
 
 // DefaultEndpoint is the hosted API base used when Config.Endpoint is empty.
@@ -37,6 +40,9 @@ type Config struct {
 	OrgKey     string
 	Timeout    time.Duration
 	HTTPClient HTTPDoer
+	// NoExitZone turns the zone lookup off: by default a payload without a Timezone asks free geolocation services, directly,
+	// which zone its IP is in (once per address).
+	NoExitZone bool
 }
 
 // Client sends API calls and is safe for concurrent use.
@@ -46,7 +52,12 @@ type Client struct {
 	orgKey   string
 	timeout  time.Duration
 	http     HTTPDoer
+	exitZone func(context.Context, string) string // nil: nothing is looked up
 }
+
+// zones are the ones the service runs a payload in. It refuses any other as timezone, so a looked-up zone outside them is
+// not sent, and the service picks one.
+var zones = []string{"America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Phoenix"}
 
 // New builds a Client.
 func New(config Config) (*Client, error) {
@@ -62,7 +73,11 @@ func New(config Config) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Transport: &http.Transport{}}
 	}
-	return &Client{endpoint: endpoint, apiKey: config.APIKey, orgKey: config.OrgKey, timeout: timeout, http: httpClient}, nil
+	c := &Client{endpoint: endpoint, apiKey: config.APIKey, orgKey: config.OrgKey, timeout: timeout, http: httpClient}
+	if !config.NoExitZone {
+		c.exitZone = datadome.ExitZone
+	}
+	return c, nil
 }
 
 // Endpoint returns the configured API base URL.
@@ -124,6 +139,15 @@ func (c *Client) GeneratePayload(ctx context.Context, in *PayloadInput) (*Payloa
 	}
 	if in.Session != "" {
 		payload["session"] = in.Session
+	}
+	zone := in.Timezone
+	if zone == "" && c.exitZone != nil {
+		if found := c.exitZone(ctx, in.IP); slices.Contains(zones, found) {
+			zone = found
+		}
+	}
+	if zone != "" {
+		payload["timezone"] = zone
 	}
 	var out PayloadResult
 	if err := c.post(ctx, "/payload", payload, &out); err != nil {

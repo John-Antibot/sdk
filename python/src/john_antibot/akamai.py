@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, Optional, Tuple
 from urllib.parse import SplitResult, parse_qs, urljoin, urlsplit
 
+from ._exit import aexit_zone, exit_zone
 from ._http import Call, Op, _Async, _Sync
 from ._sec_cpt import SecChallenge, SecCptStep, parse_sec_challenge
 from .errors import ApiError, is_script_required
@@ -158,28 +159,30 @@ def _pixel(body: Dict[str, Any]) -> Op[PixelResult]:
 
 def _pixel_body(
     *, script: str, html_var: str, script_var: str, script_url: str, page_url: str, user_agent: str, ip: str,
-    accept_language: str, session: str,
+    accept_language: str, session: str, timezone: str,
 ) -> Dict[str, Any]:
     _require("a pixel", script=script, html_var=html_var, script_url=script_url, page_url=page_url, ip=ip, accept_language=accept_language)
     return _present({
         "script": script, "htmlVar": html_var, "scriptVar": script_var, "scriptUrl": script_url, "pageUrl": page_url,
-        "userAgent": user_agent, "ip": ip, "acceptLanguage": accept_language, "session": session,
+        "userAgent": user_agent, "ip": ip, "acceptLanguage": accept_language, "session": session, "timezone": timezone,
     })
 
 
-def _sensor(*, ip: str, accept_language: str, abck: str, bmsz: str, version: str, **chain: str) -> Op[PayloadResult]:
+def _sensor(*, ip: str, accept_language: str, abck: str, bmsz: str, version: str, timezone: str, **chain: str) -> Op[PayloadResult]:
     _require("a sensor", ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz)
-    return _chained("sensor", {"ip": ip, "acceptLanguage": accept_language, "abck": abck, "bmsz": bmsz, "version": version}, **chain)
+    fields = {"ip": ip, "acceptLanguage": accept_language, "abck": abck, "bmsz": bmsz, "version": version, "timezone": timezone}
+    return _chained("sensor", fields, **chain)
 
 
-def _sbsd(*, ip: str, accept_language: str, uuid: str, o: str, **chain: str) -> Op[PayloadResult]:
+def _sbsd(*, ip: str, accept_language: str, uuid: str, o: str, timezone: str, **chain: str) -> Op[PayloadResult]:
     _require("sbsd", ip=ip, accept_language=accept_language, uuid=uuid, o=o)
-    return _chained("sbsd", {"ip": ip, "acceptLanguage": accept_language, "uuid": uuid, "o": o}, **chain)
+    fields = {"ip": ip, "acceptLanguage": accept_language, "uuid": uuid, "o": o, "timezone": timezone}
+    return _chained("sbsd", fields, **chain)
 
 
-def _telemetry(*, ip: str, accept_language: str, abck: str, bmsz: str, j: str, version: str, **chain: str) -> Op[PayloadResult]:
+def _telemetry(*, ip: str, accept_language: str, abck: str, bmsz: str, j: str, version: str, timezone: str, **chain: str) -> Op[PayloadResult]:
     _require("telemetry", ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz)
-    fields = {"ip": ip, "acceptLanguage": accept_language, "abck": abck, "bmsz": bmsz, "j": j, "version": version}
+    fields = {"ip": ip, "acceptLanguage": accept_language, "abck": abck, "bmsz": bmsz, "j": j, "version": version, "timezone": timezone}
     return _chained("telemetry", fields, **chain)
 
 
@@ -187,19 +190,33 @@ class Akamai(_Sync):
     """Akamai client: fetch and post with your client; this makes what you post.
 
     Every chained call takes ``page_url``, ``script_url`` and ``script``, ``script_hash`` or ``context``; optionally
-    ``page_html``, ``user_agent`` (Chrome 157 or 158 on macOS; left out, the service picks one and the result says which) and
-    ``session``.
+    ``page_html``, ``user_agent`` (Chrome 157 or 158 on macOS; left out, the service picks one and the result says which),
+    ``session`` and, where a call posts from ``ip``, ``timezone``: the IANA zone of that address. Left out, the client looks it up
+    (free geolocation services, asked directly, once per address; ``no_exit_zone=True`` turns that off) and the API places the
+    address when the client cannot.
     """
 
     _service = SERVICE
     _default_timeout = 60.0
 
+    def __init__(self, api_key: str, *, no_exit_zone: bool = False, **options: Any) -> None:
+        super().__init__(api_key, **options)
+        self._no_exit_zone = no_exit_zone
+
+    def _zone(self, timezone: str, ip: str) -> str:
+        """The caller's timezone, else that of the address the payload is posted from; "" leaves the API to place it."""
+        if timezone or self._no_exit_zone:
+            return timezone
+        return exit_zone(ip)
+
     def generate_sensor(
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, abck: str, bmsz: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", version: str = "", session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         """The next sensor_data. Post {"sensor_data": payload} to script_url as text/plain;charset=UTF-8."""
         return self._run(_sensor(
+            timezone=self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz, version=version, script=script, script_hash=script_hash,
             context=context, page_url=page_url, page_html=page_html, script_url=script_url, user_agent=user_agent, session=session,
         ))
@@ -207,9 +224,11 @@ class Akamai(_Sync):
     def generate_sbsd(
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, uuid: str, o: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         """The next SBSD body. Post {"body": payload} as application/json to script_url without its query (keep ?t=...)."""
         return self._run(_sbsd(
+            timezone=self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, uuid=uuid, o=o, script=script, script_hash=script_hash, context=context,
             page_url=page_url, page_html=page_html, script_url=script_url, user_agent=user_agent, session=session,
         ))
@@ -218,9 +237,11 @@ class Akamai(_Sync):
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, abck: str, bmsz: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", j: str = "", version: str = "",
         session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         """A whole Akamai-BM-Telemetry header value (version 3 scripts). Make one for every protected request."""
         return self._run(_telemetry(
+            timezone=self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz, j=j, version=version, script=script,
             script_hash=script_hash, context=context, page_url=page_url, page_html=page_html, script_url=script_url,
             user_agent=user_agent, session=session,
@@ -242,9 +263,11 @@ class Akamai(_Sync):
     def generate_pixel(
         self, *, script: str, html_var: str, script_url: str, page_url: str, ip: str, accept_language: str, user_agent: str = "",
         script_var: str = "", session: str = "",
+        timezone: str = "",
     ) -> PixelResult:
         """The pixel script's post. script_var is accepted and not needed: the script computes it itself."""
         return self._run(_pixel(_pixel_body(
+            timezone=self._zone(timezone, ip),
             script=script, html_var=html_var, script_var=script_var, script_url=script_url, page_url=page_url,
             user_agent=user_agent, ip=ip, accept_language=accept_language, session=session,
         )))
@@ -256,11 +279,23 @@ class AsyncAkamai(_Async):
     _service = SERVICE
     _default_timeout = 60.0
 
+    def __init__(self, api_key: str, *, no_exit_zone: bool = False, **options: Any) -> None:
+        super().__init__(api_key, **options)
+        self._no_exit_zone = no_exit_zone
+
+    async def _zone(self, timezone: str, ip: str) -> str:
+        """The caller's timezone, else that of the address the payload is posted from; "" leaves the API to place it."""
+        if timezone or self._no_exit_zone:
+            return timezone
+        return await aexit_zone(ip)
+
     async def generate_sensor(
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, abck: str, bmsz: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", version: str = "", session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         return await self._run(_sensor(
+            timezone=await self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz, version=version, script=script, script_hash=script_hash,
             context=context, page_url=page_url, page_html=page_html, script_url=script_url, user_agent=user_agent, session=session,
         ))
@@ -268,8 +303,10 @@ class AsyncAkamai(_Async):
     async def generate_sbsd(
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, uuid: str, o: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         return await self._run(_sbsd(
+            timezone=await self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, uuid=uuid, o=o, script=script, script_hash=script_hash, context=context,
             page_url=page_url, page_html=page_html, script_url=script_url, user_agent=user_agent, session=session,
         ))
@@ -278,8 +315,10 @@ class AsyncAkamai(_Async):
         self, *, page_url: str, script_url: str, ip: str, accept_language: str, abck: str, bmsz: str, script: str = "",
         script_hash: str = "", context: str = "", page_html: str = "", user_agent: str = "", j: str = "", version: str = "",
         session: str = "",
+        timezone: str = "",
     ) -> PayloadResult:
         return await self._run(_telemetry(
+            timezone=await self._zone(timezone, ip),
             ip=ip, accept_language=accept_language, abck=abck, bmsz=bmsz, j=j, version=version, script=script,
             script_hash=script_hash, context=context, page_url=page_url, page_html=page_html, script_url=script_url,
             user_agent=user_agent, session=session,
@@ -297,8 +336,10 @@ class AsyncAkamai(_Async):
     async def generate_pixel(
         self, *, script: str, html_var: str, script_url: str, page_url: str, ip: str, accept_language: str, user_agent: str = "",
         script_var: str = "", session: str = "",
+        timezone: str = "",
     ) -> PixelResult:
         return await self._run(_pixel(_pixel_body(
+            timezone=await self._zone(timezone, ip),
             script=script, html_var=html_var, script_var=script_var, script_url=script_url, page_url=page_url,
             user_agent=user_agent, ip=ip, accept_language=accept_language, session=session,
         )))

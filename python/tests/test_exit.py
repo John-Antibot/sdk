@@ -101,28 +101,28 @@ def memory(monkeypatch: pytest.MonkeyPatch) -> dd.ExitCache:
 
 
 def test_one_request_gives_the_address_and_the_zone(make: Any, api: API) -> None:
-    net = Net({OWN_WHO: who("81.2.69.142", "Europe/London")})
+    net = Net({OWN_GEO: plain("81.2.69.142", "Europe/London")})
     client = make(ja.DataDome, api)
     session = client.session()
     assert "timezone" not in tags(session, api) and "ip" not in api.last.body
     session.resolve_exit(net.getter_for(session), "t1")
     body = tags(session, api)
     assert (body["timezone"], body["ip"]) == ("Europe/London", "81.2.69.142")
-    assert net.asked == [OWN_WHO] and net.timeouts == [3.0]
+    assert net.asked == [OWN_GEO] and net.timeouts == [3.0]
     session.resolve_exit(net.getter_for(session), "t1")
-    assert net.asked == [OWN_WHO]  # once per exit
+    assert net.asked == [OWN_GEO]  # once per exit
 
 
 def test_services_are_asked_in_order_and_failures_fall_through(make: Any, api: API) -> None:
     net = Net({OWN_WHO: json.dumps({"success": False}), OWN_GEO: RuntimeError("reset"), OWN_INFO: plain("81.2.69.142", "Europe/London")})
     session = make(ja.DataDome, api).session()
     session.resolve_exit(net.getter_for(session), None)
-    assert net.asked == [OWN_WHO, OWN_GEO, OWN_INFO]
+    assert net.asked == [OWN_GEO, OWN_WHO, OWN_INFO]
     assert tags(session, api)["timezone"] == "Europe/London"
 
 
 def test_an_explicit_timezone_wins_and_nothing_is_looked_up(make: Any, api: API) -> None:
-    net = Net({OWN_WHO: who("81.2.69.142", "Europe/London")})
+    net = Net({OWN_GEO: plain("81.2.69.142", "Europe/London")})
     session = make(ja.DataDome, api).session(timezone="Asia/Tokyo", ip="81.2.69.142")
     session.resolve_exit(net.getter_for(session), "t1")
     body = tags(session, api)
@@ -131,11 +131,11 @@ def test_an_explicit_timezone_wins_and_nothing_is_looked_up(make: Any, api: API)
 
 
 def test_the_session_ip_is_looked_up_by_address_and_cached_per_address(make: Any, api: API) -> None:
-    net = Net({"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")})
+    net = Net({"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")})
     client = make(ja.DataDome, api)
     a = client.session(ip="81.2.69.142")
     a.resolve_exit(net.getter_for(a), "ta")
-    assert net.asked == ["https://ipwho.is/81.2.69.142"]
+    assert net.asked == ["https://get.geojs.io/v1/ip/geo/81.2.69.142.json"]
     assert tags(a, api)["timezone"] == "Europe/London"
     b = client.session(ip="81.2.69.142")
     b.resolve_exit(net.getter_for(b), "tb")
@@ -144,7 +144,7 @@ def test_the_session_ip_is_looked_up_by_address_and_cached_per_address(make: Any
 
 
 def test_the_zone_follows_the_address(make: Any, api: API) -> None:
-    net = Net({"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London"), "https://ipwho.is/87.2.3.4": who("87.2.3.4", "America/New_York")})
+    net = Net({"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London"), "https://get.geojs.io/v1/ip/geo/87.2.3.4.json": plain("87.2.3.4", "America/New_York")})
     session = make(ja.DataDome, api).session(ip="81.2.69.142")
     session.resolve_exit(net.getter_for(session), None)
     assert tags(session, api)["timezone"] == "Europe/London"
@@ -161,11 +161,11 @@ def test_the_zone_follows_the_address(make: Any, api: API) -> None:
 
 
 def test_exit_changed_and_a_new_key_ask_again_and_a_failure_keeps_no_old_zone(make: Any, api: API) -> None:
-    net = Net({OWN_WHO: who("81.2.69.142", "Europe/London")})
+    net = Net({OWN_GEO: plain("81.2.69.142", "Europe/London")})
     session = make(ja.DataDome, api).session()
     get = net.getter_for(session)
     session.resolve_exit(get, "t1")
-    net.answers[OWN_WHO] = who("87.2.3.4", "America/New_York")
+    net.answers[OWN_GEO] = plain("87.2.3.4", "America/New_York")
     session.resolve_exit(get, "t2")  # another transport
     assert len(net.asked) == 2
     body = tags(session, api)
@@ -233,7 +233,7 @@ def test_public_address_and_zone_checks() -> None:
 # ---- the memory of placed addresses is one per process
 
 def test_clients_and_transports_share_one_memory_and_the_address_is_the_key(make: Any, api: API) -> None:
-    net = Net({"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")})
+    net = Net({"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")})
     zones = []
     for i, ip in enumerate(["81.2.69.142", " ::ffff:81.2.69.142 ", "81.2.69.142", "81.2.69.142"]):
         client = make(ja.DataDome, api)  # a new client each time, another transport key each time
@@ -241,20 +241,20 @@ def test_clients_and_transports_share_one_memory_and_the_address_is_the_key(make
         session.resolve_exit(net.getter_for(session), f"proxy-{i}")
         zones.append(tags(session, api)["timezone"])
     assert zones == ["Europe/London"] * 4
-    assert net.asked == ["https://ipwho.is/81.2.69.142"]  # one request for one address
+    assert net.asked == ["https://get.geojs.io/v1/ip/geo/81.2.69.142.json"]  # one request for one address
 
 
 def test_the_address_found_by_asking_the_exit_is_kept_for_later_sessions(make: Any, api: API) -> None:
-    net = Net({OWN_WHO: who("81.2.69.142", "Europe/London")})
+    net = Net({OWN_GEO: plain("81.2.69.142", "Europe/London")})
     client = make(ja.DataDome, api)
     a = client.session()
     a.resolve_exit(net.getter_for(a), "t1")
     b = client.session()
     b.resolve_exit(net.getter_for(b), "t2")
-    assert net.asked == [OWN_WHO, OWN_WHO]  # the address is unknown until the exit says it: one request per session
+    assert net.asked == [OWN_GEO, OWN_GEO]  # the address is unknown until the exit says it: one request per session
     c = client.session(ip="81.2.69.142")
     c.resolve_exit(net.getter_for(c), "t3")
-    assert net.asked == [OWN_WHO, OWN_WHO]  # a session that knows the address asks nothing
+    assert net.asked == [OWN_GEO, OWN_GEO]  # a session that knows the address asks nothing
     body = tags(c, api)
     assert (body["timezone"], body["ip"]) == ("Europe/London", "81.2.69.142")
 
@@ -262,8 +262,8 @@ def test_the_address_found_by_asking_the_exit_is_kept_for_later_sessions(make: A
 def test_a_discovery_without_a_zone_keeps_the_zone_found_before(make: Any, api: API) -> None:
     client = make(ja.DataDome, api)
     known = client.session(ip="81.2.69.142")
-    known.resolve_exit(Net({"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}).getter_for(known), None)
-    blind = Net({OWN_WHO: who("81.2.69.142", "Mars/Olympus")})
+    known.resolve_exit(Net({"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}).getter_for(known), None)
+    blind = Net({OWN_GEO: plain("81.2.69.142", "Mars/Olympus")})
     s = client.session()
     s.resolve_exit(blind.getter_for(s), None)
     body = tags(s, api)
@@ -271,7 +271,7 @@ def test_a_discovery_without_a_zone_keeps_the_zone_found_before(make: Any, api: 
 
 
 def test_exit_changed_does_not_clear_the_memory(make: Any, api: API) -> None:
-    net = Net({"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")})
+    net = Net({"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")})
     session = make(ja.DataDome, api).session(ip="81.2.69.142")
     session.resolve_exit(net.getter_for(session), None)
     session.exit_changed()
@@ -295,14 +295,14 @@ def test_service_errors_are_a_miss_kept_five_minutes_and_nothing_escapes(make: A
         assert "timezone" not in body and body["ip"] == "81.2.69.142"
     assert len(net.asked) == 3  # three services, once for three sessions
     CLOCK.t += 301
-    net.answers = {"https://ipwho.is/81.2.69.142": who("81.2.69.142", "Europe/London")}
+    net.answers = {"https://get.geojs.io/v1/ip/geo/81.2.69.142.json": plain("81.2.69.142", "Europe/London")}
     s = client.session(ip="81.2.69.142")
     s.resolve_exit(net.getter_for(s), None)
     assert tags(s, api)["timezone"] == "Europe/London"
 
 
 def test_an_explicit_timezone_never_touches_the_memory(make: Any, api: API, memory: dd.ExitCache) -> None:
-    net = Net({OWN_WHO: who("81.2.69.142", "Europe/London")})
+    net = Net({OWN_GEO: plain("81.2.69.142", "Europe/London")})
     session = make(ja.DataDome, api).session(timezone="Asia/Tokyo", ip="81.2.69.142")
     session.resolve_exit(net.getter_for(session), None)
     assert net.asked == [] and not memory._cur and not memory._old
@@ -320,7 +320,7 @@ def test_sessions_of_threads_share_one_request_for_one_address(api: API) -> None
     def get(url: str, timeout: float) -> Any:
         asked.append(url)
         release.wait(5)
-        return 200, who("81.2.69.142", "Europe/London")
+        return 200, plain("81.2.69.142", "Europe/London")
 
     client = ja.DataDome(api_key="key", endpoint="http://api.test", http_client=httpx.Client(transport=httpx.MockTransport(api)))
     sessions = [client.session(ip="81.2.69.142") for _ in range(50)]
@@ -345,7 +345,7 @@ def test_async_sessions_share_one_request_and_a_cancelled_one_keeps_nothing(api:
         async def get(url: str, timeout: float) -> Any:
             asked.append(url)
             await gate.wait()
-            return 200, who("81.2.69.142", "Europe/London")
+            return 200, plain("81.2.69.142", "Europe/London")
 
         first = [client.session(ip="81.2.69.142") for _ in range(50)]
         tasks = [asyncio.ensure_future(s.resolve_exit(get, None)) for s in first]
@@ -361,7 +361,7 @@ def test_async_sessions_share_one_request_and_a_cancelled_one_keeps_nothing(api:
 
         async def stuck(url: str, timeout: float) -> Any:
             await hang.wait()
-            return 200, who("87.2.3.4", "America/New_York")
+            return 200, plain("87.2.3.4", "America/New_York")
 
         s = client.session(ip="87.2.3.4")
         task = asyncio.ensure_future(s.resolve_exit(stuck, None))
@@ -375,7 +375,7 @@ def test_async_sessions_share_one_request_and_a_cancelled_one_keeps_nothing(api:
 
         async def live(url: str, timeout: float) -> Any:
             asked.append(url)
-            return 200, who("87.2.3.4", "America/New_York")
+            return 200, plain("87.2.3.4", "America/New_York")
 
         await s.resolve_exit(live, None)
         assert s._exit.zone == "America/New_York" and len(asked) == 1  # the next call asks again

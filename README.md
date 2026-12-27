@@ -5,9 +5,9 @@ Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudfl
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.14.0/john-antibot-sdk-0.14.0.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.14.0#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.14.0` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.15.0/john-antibot-sdk-0.15.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.15.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.15.0` | [rust](rust) |
 
 # Go
 
@@ -52,7 +52,7 @@ slider, err := session.GenerateSlider(ctx, &datadome.SliderInput{HTML: html, Cap
 
 Use one `Session` per proxy and cookie jar, and send `session.UserAgent` on every request.
 
-**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (from a UK mobile exit the interstitial answered every payload that reported a US zone with `captcha` and `t=bv`, 12 of 12, and accepted the same exits with `Europe/London`, 12 of 12). `flow.Solve`, `flow.SolveInterstitial`, `flow.SolveSlider` and `flow.SendTags` see to it for you: before the first call they ask free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io; HTTPS, 3 s each, no cookies) through your own transport, so through your exit, which zone it is in, and the session sends it as `timezone` (and the exit's address as `ip`). One request answers both, so nothing has to be known beforehand. Which zone the session reports, in this order:
+**The session has to report the zone of its exit.** The browser a payload describes sits where its exit address is, and a session that is told nothing reports a US zone: a fair story for a US exit and an impossible one for any other (from a UK mobile exit the interstitial answered every payload that reported a US zone with `captcha` and `t=bv`, 12 of 12, and accepted the same exits with `Europe/London`, 12 of 12). `flow.Solve`, `flow.SolveInterstitial`, `flow.SolveSlider` and `flow.SendTags` see to it for you: before the first call they ask free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io; HTTPS, 3 s each, no cookies) through your own transport, so through your exit, which zone it is in, and the session sends it as `timezone` (and the exit's address as `ip`). One request answers both, so nothing has to be known beforehand. Which zone the session reports, in this order:
 
 1. `Session.Timezone`, if you set it: used as it is, nothing is looked up.
 2. The zone the SDK found for the exit (once per exit; set `Session.IP` to your proxy's public address to ask about that address instead; answers are kept per address for the whole process, see below).
@@ -194,6 +194,8 @@ version, err := ks.Version(ctx, &kasada.VersionInput{Script: pjs, PageURL: pageU
 // version.Version is the x-kpsdk-v value for /fp.
 ```
 
+`Timezone` is the zone of the address you post from: `America/New_York`, `America/Chicago`, `America/Denver`, `America/Los_Angeles` or `America/Phoenix`, the ones a payload runs in. Left out, the client looks `IP` up (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address) and sends the zone when it is one of these; otherwise the API picks one. `Config.NoExitZone` turns the lookup off.
+
 ## Akamai
 
 You fetch the page and its Akamai scripts; we run them as a collected browser and return what your client posts, from the IP you name.
@@ -229,6 +231,7 @@ res, err = ak.GenerateSensor(ctx, in)
 - **Session.** Send a result's `Session` in the next call, also when it starts another chain (sensor, then SBSD): it keeps the same browser.
 - **SBSD.** `ParseSBSDScript` gives the `UUID` and the script URL. `O` is the `sbsd_o` cookie, else `bm_so`. A page load posts twice.
 - **Pixel.** `ParsePixel` gives `HTMLVar` and the script URL.
+- **Zone.** `Timezone` is the IANA zone of the address you post from, which has to match it. Left out, the client looks `IP` up itself (get.geojs.io, then ipwho.is, then ipinfo.io; asked directly from your host, once per address), and the API places the address when it cannot. `Config.NoExitZone` turns the lookup off.
 - `UserAgent` is Chrome 157 or 158 on macOS (156 is deprecated: still served). Left empty, the service picks one and `res.UserAgent` says which; use it for every request of the session.
 - The page (`PageURL`) must be on a site approved for your key. `PageHTML` is optional: the script then reads the page it thinks it is on.
 

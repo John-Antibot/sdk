@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0 — 2026-12-26
+
+### Added
+
+- **Akamai** and **Kasada** (Go, TypeScript, Python, Rust): a `timezone` input. Left out, the client now looks up the zone of
+  `ip` itself (once per address) and sends it; the API places the address only when the client cannot. `NoExitZone`,
+  `noExitZone` or `no_exit_zone` turns the lookup off. Kasada runs only the five US zones: a zone found outside them is not
+  sent, and the API picks one as before.
+- `datadome.ExitZone`, `exitZone`, `exit_zone`: the zone of an address, from the same lookup.
+
+### Changed
+
+- The zone lookup asks get.geojs.io first: ipwho.is and ipinfo.io put some addresses in the wrong zone (exits in Los Angeles
+  read as `America/Toronto`, which a site refused).
+
 ## 0.14.0 — 2026-12-26
 
 ### Added

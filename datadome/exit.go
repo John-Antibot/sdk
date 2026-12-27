@@ -5,7 +5,7 @@ package datadome
 // is answered t=bv by the interstitial. The service draws a US zone for a session it is told nothing about, so a caller whose exits are
 // anywhere else names the zone of its exit: Session.Timezone, or what this file finds out for it.
 //
-// LookupExit asks free geolocation services (ipwho.is, then get.geojs.io, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN EXIT,
+// LookupExit asks free geolocation services (get.geojs.io, then ipwho.is, then ipinfo.io), over HTTPS, THROUGH THE CALLER'S OWN EXIT,
 // which zone the exit is in. Called without an address they answer for whoever asks, so one request gives the exit's address and its zone
 // and nothing has to be known beforehand; given an address (Session.IP) they are asked about that address instead. Session.ResolveExit
 // wraps it: it remembers the answer for the exit it was asked through, never keeps the zone of an exit the session left, and
@@ -16,6 +16,8 @@ package datadome
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -46,8 +48,23 @@ type exitSource struct {
 	parse func(body []byte) (ip, zone string)
 }
 
-// exitSources are asked in turn; each answers with the address it looked at and its IANA zone.
+// exitSources are asked in turn; each answers with the address it looked at and its IANA zone. geojs is first: ipwho.is and
+// ipinfo.io put some addresses in the wrong zone (America/Toronto for exits in Los Angeles, which sites refused).
 var exitSources = []exitSource{
+	{
+		own: "https://get.geojs.io/v1/ip/geo.json",
+		at:  func(ip string) string { return "https://get.geojs.io/v1/ip/geo/" + ip + ".json" },
+		parse: func(b []byte) (string, string) {
+			var d struct {
+				IP       string `json:"ip"`
+				Timezone string `json:"timezone"`
+			}
+			if json.Unmarshal(b, &d) != nil {
+				return "", ""
+			}
+			return d.IP, d.Timezone
+		},
+	},
 	{
 		own: "https://ipwho.is/",
 		at:  func(ip string) string { return "https://ipwho.is/" + ip },
@@ -63,20 +80,6 @@ var exitSources = []exitSource{
 				return "", ""
 			}
 			return d.IP, d.Timezone.ID
-		},
-	},
-	{
-		own: "https://get.geojs.io/v1/ip/geo.json",
-		at:  func(ip string) string { return "https://get.geojs.io/v1/ip/geo/" + ip + ".json" },
-		parse: func(b []byte) (string, string) {
-			var d struct {
-				IP       string `json:"ip"`
-				Timezone string `json:"timezone"`
-			}
-			if json.Unmarshal(b, &d) != nil {
-				return "", ""
-			}
-			return d.IP, d.Timezone
 		},
 	},
 	{
@@ -174,6 +177,39 @@ func LookupExit(ctx context.Context, get Getter, ip string) Exit {
 		}
 	}
 	return out
+}
+
+// ExitZone is the IANA zone of the address ip, "" when it has no place or no service can say. It asks LookupExit's services about
+// that address directly from this host, for a caller that knows the address and not a way through the exit, and shares the
+// sessions' memory of addresses. The akamai and kasada clients use it for an input without a Timezone.
+func ExitZone(ctx context.Context, ip string) string {
+	a, ok := publicAddr(ip)
+	if !ok {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sharedExitZones.lookup(ctx, a, func() string { return LookupExit(ctx, directGet, a.String()).Zone })
+}
+
+// directExitTimeout bounds each request of ExitZone: nothing but the service stands in between, so less than ExitLookupTimeout.
+const directExitTimeout = 1500 * time.Millisecond
+
+func directGet(ctx context.Context, url string) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, directExitTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	return res.StatusCode, body, err
 }
 
 // exitState is what a Session has resolved: the exit it asked through (key), the address it was for and the zone found.
