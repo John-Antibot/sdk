@@ -1,9 +1,9 @@
 # John Antibot Python SDK
 
-Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
+Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
 
 ```bash
-pip install "git+https://github.com/John-Antibot/sdk.git@v0.15.0#subdirectory=python"
+pip install "git+https://github.com/John-Antibot/sdk.git@v0.16.0#subdirectory=python"
 ```
 
 Python 3.9+. One dependency, `httpx`. Typed.
@@ -16,6 +16,7 @@ Python 3.9+. One dependency, `httpx`. Typed.
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
+| `ThreatMetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `api_key`, and optionally `endpoint` (default `https://antibot.johnavenue.com`), `timeout` (seconds per HTTP call) and `http_client` (your own `httpx.Client`). Each is a context manager. Software you distribute under an organization also passes `org_key` (sent as `x-org-key`) next to each user's own `api_key`.
@@ -313,6 +314,35 @@ form = amazon.metadata(
 - **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `open_ms` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`no_value`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 - `is_script_unsupported(err)`: Amazon changed a script and the API cannot read it. `is_challenge_unsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
+## ThreatMetrix
+
+A profiled ThreatMetrix session is a job that runs on our side, through your proxy. Send your own request to the site from the same address, with what the job returns.
+
+```python
+from john_antibot import ThreatMetrix
+
+tmx = ThreatMetrix(api_key=os.environ["JOHNANTIBOT_API_KEY"])
+res = tmx.solve_session(
+    page_url="https://www.example.com/login",  # the guarded page (approved for your key)
+    proxy="http://user:pass@host:port",        # a public address that stays the same
+)
+# res.session_id, res.cookies["www.example.com"], res.user_agent
+```
+
+| Result | Use |
+|---|---|
+| `res.session_id`, `res.org_id`, `res.host` | The session, as the site knows it. |
+| `res.cookies` | The page's and the ThreatMetrix host's cookies, by host then name. |
+| `res.user_agent` | The browser the session was made as. Send your requests with it. |
+| `res.storage` | Pass it as `local_storage` in this device's next session. |
+| `res.stats` | How many requests were sent and accepted. |
+
+`session_id`, `org_id` and `host` in the call profile a session you already hold; the page is then not loaded. Optional: `cookies`, `version`, `user_agent`, `session`, `dwell_ms`, `local_storage`, `timeout` (the job's time in seconds, 10 to 90; default 60), `max_wait`. `submit_session`, `job(id, wait=25)` and `wait(job)` do the same in steps.
+
+A client that sends the profiling requests itself uses `tags` (the profiler script's URL, free) and `profile`: each round answers with the `requests` to send, in order; send the bodies of those with `await_body` back in the next round's `answers` (`john_antibot.threatmetrix.Answer`), with the last `context`, until `done`.
+
+The price of a job is charged when it is sent and returned if it fails. `is_declined(err)` means no ThreatMetrix was found on the page: it is not charged; pass `org_id`, `session_id` and `host` if the page loads it another way.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -352,7 +382,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai`, `AsyncAmazon` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
+`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai`, `AsyncAmazon`, `AsyncThreatMetrix` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
 
 ## Examples
 

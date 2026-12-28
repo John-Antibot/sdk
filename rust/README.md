@@ -1,10 +1,10 @@
 # John Antibot Rust SDK
 
-Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
+Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
 
 ```toml
 [dependencies]
-john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.15.0" }
+john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.16.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -18,6 +18,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
+| `threatmetrix` | ThreatMetrix sessions, as jobs through your proxy, or in rounds your client sends itself. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -372,6 +373,38 @@ let form = am
 - A result's `headers` are the client hints of its machine: send Amazon the ones its `accept-ch` asked for.
 - **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `open_ms` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`no_value`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 - `err.is_script_unsupported()`: Amazon changed a script and the API cannot read it. `err.is_challenge_unsupported()`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
+
+## ThreatMetrix
+
+A profiled ThreatMetrix session is a job that runs on our side, through your proxy. Send your own request to the site from the same address, with what the job returns.
+
+```rust
+use john_antibot::threatmetrix;
+
+let tmx = threatmetrix::Client::new(&key);
+let res = tmx
+    .solve_session(threatmetrix::SessionInput {
+        page_url: "https://www.example.com/login".into(), // the guarded page (approved for your key)
+        proxy: "http://user:pass@host:port".into(),       // a public address that stays the same
+        ..Default::default()
+    })
+    .await?;
+// res.session_id, res.cookies["www.example.com"], res.user_agent
+```
+
+| Result | Use |
+|---|---|
+| `res.session_id`, `res.org_id`, `res.host` | The session, as the site knows it. |
+| `res.cookies` | The page's and the ThreatMetrix host's cookies, by host then name. |
+| `res.user_agent` | The browser the session was made as. Send your requests with it. |
+| `res.storage` | Pass it as `local_storage` in this device's next session. |
+| `res.stats` | How many requests were sent and accepted. |
+
+`session_id`, `org_id` and `host` in the input profile a session you already hold; the page is then not loaded. Optional: `cookies`, `version`, `user_agent`, `session`, `dwell_ms`, `local_storage`, `timeout` (the job's wall: from 10 seconds to 90; absent is 60). `submit_session`, `job(id, wait)` and `wait(&job)` do the same in steps.
+
+A client that sends the profiling requests itself uses `tags` (the profiler script's URL, free) and `profile`: each round answers with the `requests` to send, in order; send the bodies of those with `await_body` back in the next round's `answers`, with the last `context`, until `done`.
+
+The price of a job is charged when it is sent and returned if it fails. `err.is_declined()` means no ThreatMetrix was found on the page: it is not charged; pass `org_id`, `session_id` and `host` if the page loads it another way.
 
 ## Account
 

@@ -62,7 +62,7 @@ export const isInsufficientBalance = (err: unknown): boolean => api(err, 402)
 export const isSiteNotApproved = (err: unknown): boolean => api(err, 403)
 /** `400`: the input was refused. */
 export const isBadRequest = (err: unknown): boolean => api(err, 400)
-/** Akamai, Amazon: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
+/** Akamai, Amazon, ThreatMetrix: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
 export const isScriptRequired = (err: unknown): boolean => api(err, 422) && err.message.includes('script_required')
 /** Amazon: `422 script_unsupported`, a script the API cannot read: Amazon has changed it. Free. Do not send it again. */
 export const isScriptUnsupported = (err: unknown): boolean => api(err, 422) && err.message.includes('script_unsupported')
@@ -179,12 +179,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-/** @internal The job calls Cloudflare and reCAPTCHA share. */
+/** @internal The job calls Cloudflare, reCAPTCHA and ThreatMetrix share. */
 export abstract class JobClient<Raw, Result> {
   protected readonly http: Transport
 
-  constructor(service: string, options: ClientOptions) {
-    this.http = new Transport(service, options, 40_000)
+  constructor(service: string, options: ClientOptions, timeoutMs = 40_000) {
+    this.http = new Transport(service, options, timeoutMs)
   }
 
   /** The API base URL. */
