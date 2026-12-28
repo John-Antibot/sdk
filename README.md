@@ -1,13 +1,13 @@
 # John Antibot SDKs
 
-Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance.
+Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
 
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.15.0/john-antibot-sdk-0.15.0.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.15.0#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.15.0` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.16.0/john-antibot-sdk-0.16.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.16.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.16.0` | [rust](rust) |
 
 # Go
 
@@ -21,6 +21,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
+| `threatmetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -335,6 +336,45 @@ The price is charged when the request is sent and returned if it fails. A non-20
 | `IsRateLimited` | `429`: wait, then try again. |
 | `IsBadRequest` | The input was refused: a field, the user agent. |
 | `IsNotAvailable` | Amazon is not available on the API you call. |
+
+## ThreatMetrix
+
+A profiled ThreatMetrix session is a job that runs on our side, through your proxy. Send your own request to the site from the same address, with what the job returns.
+
+```go
+tmx, _ := threatmetrix.New(threatmetrix.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
+res, err := tmx.SolveSession(ctx, &threatmetrix.SessionInput{
+    PageURL: "https://www.example.com/login", // the guarded page (approved for your key)
+    Proxy:   "http://user:pass@host:port",    // a public address that stays the same
+})
+// res.SessionID, res.Cookies["www.example.com"], res.UserAgent
+```
+
+| Result | Use |
+|---|---|
+| `SessionID`, `OrgID`, `Host` | The session, as the site knows it. |
+| `Cookies` | The page's and the ThreatMetrix host's cookies, by host then name. |
+| `UserAgent` | The browser the session was made as. Send your requests with it. |
+| `Storage` | Pass it as `LocalStorage` in this device's next session. |
+| `Stats` | How many requests were sent and accepted. |
+
+`SessionID`, `OrgID` and `Host` in the input profile a session you already hold; the page is then not loaded. Optional: `Cookies`, `Version`, `UserAgent`, `Session`, `DwellMs`, `LocalStorage`, `Timeout` (10 to 90 seconds; default 60). `SubmitSession`, `Job` and `Wait` do the same in steps.
+
+A client that sends the profiling requests itself uses `Tags` (the profiler script's URL, free) and `Profile`: each round answers with the `Requests` to send, in order; send the bodies of those marked `Await` back in the next round's `Answers`, with the last `Context`, until `Done`.
+
+### Billing and errors
+
+The price of a job is charged when it is sent and returned if it fails.
+
+| Check | Meaning |
+|---|---|
+| `IsDeclined` | No ThreatMetrix was found on the page. Not charged. Pass `OrgID`, `SessionID` and `Host` if the page loads it another way. |
+| `IsScriptRequired` | The API does not hold the script a round named; keep `Script` set and the client sends it. Free. |
+| `IsInsufficientBalance` | The balance is below the price. |
+| `IsSiteNotApproved` | The site is not approved for your key. |
+| `IsRateLimited` | `429`: wait, then try again. |
+| `IsBadRequest` | The input was refused: the proxy, a field. |
+| `IsNotAvailable` | ThreatMetrix is not available on the API you call. |
 
 ## Account
 

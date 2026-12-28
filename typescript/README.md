@@ -1,9 +1,9 @@
 # John Antibot TypeScript SDK
 
-TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai and Amazon APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
+TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.15.0/john-antibot-sdk-0.15.0.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.16.0/john-antibot-sdk-0.16.0.tgz
 ```
 
 | Class | |
@@ -14,9 +14,10 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.15.0/john-a
 | `Kasada` | Kasada `/tl` payloads from an ips.js your client fetched, and its `x-kpsdk-v` value from p.js. |
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
+| `ThreatMetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
 | `Account` | The balance of your key's account. |
 
-Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai and Amazon 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
+Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai, Amazon and ThreatMetrix 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
 
 ## DataDome
 
@@ -290,6 +291,35 @@ const form = await amazon.metadata({
 - **`cmc`.** What Amazon's latency script keeps of the mouse, clicks and scrolling on a page. The API draws a visit and answers the value a browser would send on leaving the page; your client puts the page's request id in, which is never sent, and neither is the cookie you hold. `openMs` says when you will send your next request (without it the wait is 3 to 5 seconds); a page left in under about 3 keeps the cookie you had. Amazon's order list sets no `rxc` (`noValue`) and does write `cmc`. Set it with `Domain=.amazon.com; Path=/; Max-Age=300; Secure; SameSite=Lax`.
 - `isScriptUnsupported(err)`: Amazon changed a script and the API cannot read it. `isChallengeUnsupported(err)`: it asked for a kind of challenge the API does not answer. Both are `422` and free.
 
+## ThreatMetrix
+
+A profiled ThreatMetrix session is a job that runs on our side, through your proxy. Send your own request to the site from the same address, with what the job returns.
+
+```ts
+import { ThreatMetrix } from '@john-antibot/sdk'
+
+const tmx = new ThreatMetrix({ apiKey: process.env.JOHNANTIBOT_API_KEY })
+const res = await tmx.solveSession({
+  pageUrl: 'https://www.example.com/login', // the guarded page (approved for your key)
+  proxy: 'http://user:pass@host:port', // a public address that stays the same
+})
+// res.sessionId, res.cookies['www.example.com'], res.userAgent
+```
+
+| Result | Use |
+|---|---|
+| `res.sessionId`, `res.orgId`, `res.host` | The session, as the site knows it. |
+| `res.cookies` | The page's and the ThreatMetrix host's cookies, by host then name. |
+| `res.userAgent` | The browser the session was made as. Send your requests with it. |
+| `res.storage` | Pass it as `localStorage` in this device's next session. |
+| `res.stats` | How many requests were sent and accepted. |
+
+`sessionId`, `orgId` and `host` in the input profile a session you already hold; the page is then not loaded. Optional: `cookies`, `version`, `userAgent`, `session`, `dwellMs`, `localStorage`, `timeoutMs` (10,000 to 90,000; omitted: 60,000). `submitSession`, `job` and `wait` do the same in steps.
+
+A client that sends the profiling requests itself uses `tags` (the profiler script's URL, free) and `profile`: each round answers with the `requests` to send, in order; send the bodies of those marked `await` back in the next round's `answers`, with the last `context`, until `done`.
+
+The price of a job is charged when it is sent and returned if it fails. `isDeclined(err)` means no ThreatMetrix was found on the page: it is not charged; pass `orgId`, `sessionId` and `host` if the page loads it another way.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -337,10 +367,10 @@ new Cloudflare(options)
   .job(id, { waitSeconds?, signal? }) → Job { id, state, task?, error?, retry?, result?, resultExpired?, createdAt?, startedAt?, finishedAt?, proxy? }
   .wait(job, { signal? }) → result
 new Recaptcha(options)
-new Kasada(options)
-  .generatePayload(input) / .version(input) → payload/version results
   .solveV3(input) / .solveV3Enterprise(input) → { token, expiresAt, userAgent, acceptLanguage, secUa?, secUaMobile?, secUaPlatform?, headers }
   .submitV3(input) / .submitV3Enterprise(input) → Job; .job(id, options?); .wait(job, options?)
+new Kasada(options)
+  .generatePayload(input) / .version(input) → payload/version results
 new Akamai(options)
   .generateSensor(input) / .generateSbsd(input) / .generateTelemetry(input) / .telemetryParams(input) → { payload, context, headers, session, userAgent }
   .generatePixel(input) → { payload, postUrl, headers, session, userAgent }
@@ -350,6 +380,11 @@ new Amazon(options)
   .rxc(input) → { url?, value?, noValue?, cmc?, waitMs, session }
   .waf(input) → { path, contentType, body, waitMs, session, headers }
   .metadata(input) → { metadata1, waitMs, session, headers }
+new ThreatMetrix(options)
+  .solveSession(input) → { sessionId, orgId, host, userAgent, finalUrl?, cookies, storage?, sessionParams?, stats }
+  .submitSession(input) → Job; .job(id, options?); .wait(job, options?)
+  .tags(input) → { url, host, orgId, sessionId, version, session }
+  .profile(input) → { requests, done, suspended?, context, sessionParams?, headers, session, userAgent, orgId, sessionId }
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
 ApiError { status, message, hardblock }; JobError { id, state, message, retry }
 isHardblock, isPuzzleUnsupported, isRateLimited, isDeclined, isRotatingProxy, isNoChallenge,

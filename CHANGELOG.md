@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0 — 2026-12-27
+
+### Added
+
+- **ThreatMetrix** (Go, TypeScript, Python, Rust): `session`, a profiled session as a job through your proxy, and, for a client
+  that sends the profiling requests itself, `tags` (the profiler script's URL) and `profile` (the requests to send, in rounds,
+  with one resend on `422 script_required`).
+
 ## 0.15.0 — 2026-12-26
 
 ### Added

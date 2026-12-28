@@ -13,8 +13,8 @@ const POLL_WAIT: Duration = Duration::from_secs(25);
 /// How many polls in a row may fail (the network, a 5xx) before `wait` gives the job up. The job runs on, and `job` can ask again.
 const POLL_RETRIES: u32 = 3;
 
-/// A job as the API reports it. `R` is the service's result: [`cloudflare::Solution`](crate::cloudflare::Solution) or
-/// [`recaptcha::Solution`](crate::recaptcha::Solution).
+/// A job as the API reports it. `R` is the service's result: [`cloudflare::Solution`](crate::cloudflare::Solution),
+/// [`recaptcha::Solution`](crate::recaptcha::Solution) or [`threatmetrix::Session`](crate::threatmetrix::Session).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job<R> {
@@ -24,7 +24,7 @@ pub struct Job<R> {
     /// `queued`, `running`, `done`, `failed` or `declined`.
     #[serde(default)]
     pub state: String,
-    /// The task: `challenge`, `turnstile`, `jsd`, `v3`, `v3-enterprise`.
+    /// The task: `challenge`, `turnstile`, `jsd`, `v3`, `v3-enterprise`, `session`.
     #[serde(default)]
     pub task: String,
     /// When failed or declined: why.
