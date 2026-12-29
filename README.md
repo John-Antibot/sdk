@@ -383,7 +383,7 @@ PerimeterX (HUMAN) works in rounds, and your client does every request: through 
 
 ```go
 px, _ := perimeterx.New(perimeterx.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
-in := perimeterx.RoundInput{
+in := &perimeterx.RoundInput{
     Script:         script,                                     // init.js, as the site served it
     PageURL:        "https://www.example.com/",
     ScriptURL:      "https://www.example.com/px/APPID/init.js", // where Script was fetched from

@@ -80,17 +80,20 @@ func (c *Client) Endpoint() string { return c.endpoint }
 
 // Sensor is one round of the regular session: the requests to send next. A 422 script_required is answered once by sending
 // Script. ScriptURL is the URL the script was fetched from.
-func (c *Client) Sensor(ctx context.Context, in RoundInput) (*RoundResult, error) {
+func (c *Client) Sensor(ctx context.Context, in *RoundInput) (*RoundResult, error) {
 	return c.round(ctx, "/sensor", in)
 }
 
 // Captcha is one round of a block's captcha: the requests to send next. A 422 script_required is answered once by sending
 // Script. ScriptURL is the block's own script URL, with its query, and PageURL the blocked page.
-func (c *Client) Captcha(ctx context.Context, in RoundInput) (*RoundResult, error) {
+func (c *Client) Captcha(ctx context.Context, in *RoundInput) (*RoundResult, error) {
 	return c.round(ctx, "/captcha", in)
 }
 
-func (c *Client) round(ctx context.Context, route string, in RoundInput) (*RoundResult, error) {
+func (c *Client) round(ctx context.Context, route string, in *RoundInput) (*RoundResult, error) {
+	if in == nil {
+		return nil, errors.New("perimeterx: a round needs an input")
+	}
 	if in.Script == "" && in.ScriptHash == "" && in.Context == "" {
 		return nil, errors.New("perimeterx: a round needs script, scriptHash or context")
 	}
@@ -98,7 +101,7 @@ func (c *Client) round(ctx context.Context, route string, in RoundInput) (*Round
 		return nil, errors.New("perimeterx: a round needs pageUrl, scriptUrl, ip and acceptLanguage")
 	}
 	// The script is named by the context when there is one, else by its hash, else by its body.
-	body := in
+	body := *in // (a copy: the caller's input is not touched)
 	switch {
 	case body.Context != "":
 		body.Script, body.ScriptHash = "", ""

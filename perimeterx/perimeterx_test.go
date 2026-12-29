@@ -47,8 +47,8 @@ func keys(body map[string]any) string {
 	return strings.Join(out, ",")
 }
 
-func input() RoundInput {
-	return RoundInput{
+func input() *RoundInput {
+	return &RoundInput{
 		Script: "SCRIPT", PageURL: "https://shop.example.com/", ScriptURL: "https://shop.example.com/px/PXAPP/init.js",
 		IP: "203.0.113.9", AcceptLanguage: "en-US",
 	}
@@ -119,7 +119,7 @@ func TestTheScriptIsNamedByContextThenHashThenBody(t *testing.T) {
 		sent = append(sent, body)
 		return 200, roundReply
 	})
-	for _, in := range []RoundInput{
+	for _, in := range []*RoundInput{
 		{Script: "S", ScriptHash: "H", Context: "ctx"},
 		{Script: "S", ScriptHash: "H"},
 		{Script: "S"},
@@ -207,7 +207,7 @@ func TestInputIsChecked(t *testing.T) {
 		"acceptLanguage": func(in *RoundInput) { in.AcceptLanguage = "" },
 	} {
 		in := input()
-		mut(&in)
+		mut(in)
 		if _, err := c.Sensor(context.Background(), in); err == nil || !strings.Contains(err.Error(), "perimeterx:") {
 			t.Errorf("%s: %v", name, err)
 		}
