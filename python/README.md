@@ -1,9 +1,9 @@
 # John Antibot Python SDK
 
-Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
+Python client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs and your account's balance.
 
 ```bash
-pip install "git+https://github.com/John-Antibot/sdk.git@v0.16.0#subdirectory=python"
+pip install "git+https://github.com/John-Antibot/sdk.git@v0.17.0#subdirectory=python"
 ```
 
 Python 3.9+. One dependency, `httpx`. Typed.
@@ -17,6 +17,7 @@ Python 3.9+. One dependency, `httpx`. Typed.
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `ThreatMetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
+| `PerimeterX` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
 | `Account` | The balance of your key's account. |
 
 Each client takes `api_key`, and optionally `endpoint` (default `https://antibot.johnavenue.com`), `timeout` (seconds per HTTP call) and `http_client` (your own `httpx.Client`). Each is a context manager. Software you distribute under an organization also passes `org_key` (sent as `x-org-key`) next to each user's own `api_key`.
@@ -343,6 +344,49 @@ A client that sends the profiling requests itself uses `tags` (the profiler scri
 
 The price of a job is charged when it is sent and returned if it fails. `is_declined(err)` means no ThreatMetrix was found on the page: it is not charged; pass `org_id`, `session_id` and `host` if the page loads it another way.
 
+## PerimeterX
+
+PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `captcha` answers a block's captcha. Each call answers with the `requests` to send next: send them in order, put the response bodies of those with `await_body` in the next call's `answers` together with the last `context`, and call again until `done`.
+
+```python
+from john_antibot import PerimeterX
+from john_antibot.perimeterx import Answer
+
+px = PerimeterX(api_key=os.environ["JOHNANTIBOT_API_KEY"])
+call = dict(
+    page_url="https://www.example.com/",
+    script_url="https://www.example.com/px/APPID/init.js",  # where the script was fetched from
+    ip="203.0.113.9",                                       # the address your client sends from
+    accept_language="en-US,en;q=0.9",
+    session="my-session",                                   # keeps one device
+)
+context, answers = "", []
+while True:
+    rnd = px.sensor(script=script, context=context, answers=answers, **call)  # script: init.js, as the site served it
+    context, answers = rnd.context, []
+    for req in rnd.requests:
+        status, body = send(req)  # your client: method, url, headers, body, content_type, as rnd.user_agent
+        if req.await_body:
+            answers.append(Answer(n=req.n, status=status, body=body))
+    if rnd.done:
+        break
+# rnd.cookies: what the script set (such as _px3); put them in your jar
+```
+
+`captcha` is the same for a block: `page_url` is the blocked page, `script_url` the block's own captcha script URL with its query, and `script` that script's body. An answer names a request by `n`, or a script the page loads by `url`.
+
+| Result | Use |
+|---|---|
+| `rnd.requests` | What to send, in order, each `at_ms` milliseconds from the round's start. Those with `await_body`: send their response back in the next round's `answers`. |
+| `rnd.context` | The chain's state: send it in the next round. Keep `script` set on every round: it is sent only when the API asks for it. |
+| `rnd.done` | The chain is complete. |
+| `rnd.cookies` | What the script set that it can read, by name. |
+| `rnd.storage` | Pass it as `local_storage` in this device's next chain. |
+| `rnd.user_agent`, `rnd.headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
+| `rnd.session` | Pass it back to keep one device across calls. |
+
+Optional: `user_agent`, `app_id`, `uuid`, `vid` (read from `script_url` when empty), `page_html`, `session`, `dwell_ms`, `cookies`, `local_storage`. `is_script_required(err)` means the API does not hold the script a round named; keep `script` set and the client sends it. Free.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -382,7 +426,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai`, `AsyncAmazon`, `AsyncThreatMetrix` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
+`AsyncDataDome`, `AsyncCloudflare`, `AsyncRecaptcha`, `AsyncKasada`, `AsyncAkamai`, `AsyncAmazon`, `AsyncThreatMetrix`, `AsyncPerimeterX` and `AsyncAccount` have the same methods, awaited; `http_client` is an `httpx.AsyncClient`. `AsyncDataDome.session()` is not awaited. `asyncio.wait_for` or cancelling the task ends a wait.
 
 ## Examples
 

@@ -1,9 +1,9 @@
 # John Antibot TypeScript SDK
 
-TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
+TypeScript client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs and your account's balance. No dependencies: Node 18.17+ and Bun.
 
 ```bash
-npm install https://github.com/John-Antibot/sdk/releases/download/v0.16.0/john-antibot-sdk-0.16.0.tgz
+npm install https://github.com/John-Antibot/sdk/releases/download/v0.17.0/john-antibot-sdk-0.17.0.tgz
 ```
 
 | Class | |
@@ -15,9 +15,10 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.16.0/john-a
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `ThreatMetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
+| `PerimeterX` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
 | `Account` | The balance of your key's account. |
 
-Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai, Amazon and ThreatMetrix 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
+Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
 
 ## DataDome
 
@@ -320,6 +321,50 @@ A client that sends the profiling requests itself uses `tags` (the profiler scri
 
 The price of a job is charged when it is sent and returned if it fails. `isDeclined(err)` means no ThreatMetrix was found on the page: it is not charged; pass `orgId`, `sessionId` and `host` if the page loads it another way.
 
+## PerimeterX
+
+PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `captcha` answers a block's captcha. Each call answers with the `requests` to send next: send them in order, put the response bodies of those marked `await` in the next call's `answers` together with the last `context`, and call again until `done`.
+
+```ts
+import { PerimeterX, type PerimeterXAnswer } from '@john-antibot/sdk'
+
+const px = new PerimeterX({ apiKey: process.env.JOHNANTIBOT_API_KEY })
+const call = {
+  pageUrl: 'https://www.example.com/',
+  scriptUrl: 'https://www.example.com/px/APPID/init.js', // where the script was fetched from
+  ip: '203.0.113.9', // the address your client sends from
+  acceptLanguage: 'en-US,en;q=0.9',
+  session: 'my-session', // keeps one device
+}
+let context: string | undefined
+let answers: PerimeterXAnswer[] = []
+for (;;) {
+  const round = await px.sensor({ ...call, script, context, answers }) // script: init.js, as the site served it
+  context = round.context
+  answers = []
+  for (const req of round.requests) {
+    const { status, body } = await send(req) // your client: method, url, headers, body, contentType, as round.userAgent
+    if (req.await) answers.push({ n: req.n, status, body })
+  }
+  if (round.done) break
+}
+// round.cookies: what the script set (such as _px3); put them in your jar
+```
+
+`captcha` is the same for a block: `pageUrl` is the blocked page, `scriptUrl` the block's own captcha script URL with its query, and `script` that script's body. An answer names a request by `n`, or a script the page loads by `url`.
+
+| Result | Use |
+|---|---|
+| `round.requests` | What to send, in order, each `atMs` milliseconds from the round's start. Those marked `await`: send their response back in the next round's `answers`. |
+| `round.context` | The chain's state: send it in the next round. Keep `script` set on every round: it is sent only when the API asks for it. |
+| `round.done` | The chain is complete. |
+| `round.cookies` | What the script set that it can read, by name. |
+| `round.storage` | Pass it as `localStorage` in this device's next chain. |
+| `round.userAgent`, `round.headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
+| `round.session` | Pass it back to keep one device across calls. |
+
+Optional: `userAgent`, `appId`, `uuid`, `vid` (read from `scriptUrl` when omitted), `pageHtml`, `session`, `dwellMs`, `cookies`, `localStorage`. `isScriptRequired(err)` means the API does not hold the script a round named; keep `script` set and the client sends it. Free.
+
 ## Account
 
 Each paid call takes its price from your balance when it starts, and gets a `402` when the balance is less. `balance()` reads it first. It is free.
@@ -385,6 +430,8 @@ new ThreatMetrix(options)
   .submitSession(input) → Job; .job(id, options?); .wait(job, options?)
   .tags(input) → { url, host, orgId, sessionId, version, session }
   .profile(input) → { requests, done, suspended?, context, sessionParams?, headers, session, userAgent, orgId, sessionId }
+new PerimeterX(options)
+  .sensor(input) / .captcha(input) → { requests, done, suspended?, context, cookies?, storage?, headers, session, userAgent, appId }
 new Account(options).balance({ signal? }) → { metered, balanceMicros, balanceUsd }
 ApiError { status, message, hardblock }; JobError { id, state, message, retry }
 isHardblock, isPuzzleUnsupported, isRateLimited, isDeclined, isRotatingProxy, isNoChallenge,

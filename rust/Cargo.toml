@@ -1,10 +1,10 @@
 [package]
 name = "john-antibot"
-version = "0.16.0"
+version = "0.17.0"
 publish = false
 edition = "2024"
 rust-version = "1.88"
-description = "Client for the John Antibot DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs."
+description = "Client for the John Antibot DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs."
 license = "MIT"
 repository = "https://github.com/John-Antibot/sdk"
 readme = "README.md"

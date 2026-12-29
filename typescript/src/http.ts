@@ -62,7 +62,7 @@ export const isInsufficientBalance = (err: unknown): boolean => api(err, 402)
 export const isSiteNotApproved = (err: unknown): boolean => api(err, 403)
 /** `400`: the input was refused. */
 export const isBadRequest = (err: unknown): boolean => api(err, 400)
-/** Akamai, Amazon, ThreatMetrix: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
+/** Akamai, Amazon, ThreatMetrix, PerimeterX: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is sent again. */
 export const isScriptRequired = (err: unknown): boolean => api(err, 422) && err.message.includes('script_required')
 /** Amazon: `422 script_unsupported`, a script the API cannot read: Amazon has changed it. Free. Do not send it again. */
 export const isScriptUnsupported = (err: unknown): boolean => api(err, 422) && err.message.includes('script_unsupported')

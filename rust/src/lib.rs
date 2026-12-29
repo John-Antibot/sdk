@@ -1,5 +1,5 @@
-//! Client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and
-//! ThreatMetrix APIs and your account's balance.
+//! Client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix
+//! and PerimeterX APIs and your account's balance.
 //!
 //! | Module | |
 //! |---|---|
@@ -10,6 +10,7 @@
 //! | [`akamai`] | Akamai sensor, SBSD, telemetry and pixel payloads; SEC-CPT computed locally. |
 //! | [`amazon`] | Amazon sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 //! | [`threatmetrix`] | ThreatMetrix sessions, as jobs through your proxy, or in rounds your client sends itself. |
+//! | [`perimeterx`] | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
 //! | [`account`] | The balance of your key's account. |
 //!
 //! Every client is built from your API key, is cheap to clone and is `Send + Sync`. Every call returns [`Result`], whose
@@ -44,6 +45,7 @@ pub mod datadome;
 mod http;
 mod jobs;
 pub mod kasada;
+pub mod perimeterx;
 pub mod recaptcha;
 pub mod threatmetrix;
 
@@ -129,7 +131,7 @@ impl Error {
         self.api_status(400)
     }
 
-    /// Akamai, Amazon, ThreatMetrix: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is
+    /// Akamai, Amazon, ThreatMetrix, PerimeterX: `422 script_required`, the API does not hold the script the call named. Free. A call with `script` set is
     /// sent again.
     pub fn is_script_required(&self) -> bool {
         matches!(self, Error::Api { status: 422, message, .. } if message.contains("script_required"))

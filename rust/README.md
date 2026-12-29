@@ -1,10 +1,10 @@
 # John Antibot Rust SDK
 
-Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
+Rust client for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs and your account's balance.
 
 ```toml
 [dependencies]
-john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.16.0" }
+john-antibot = { git = "https://github.com/John-Antibot/sdk", tag = "v0.17.0" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -19,6 +19,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `threatmetrix` | ThreatMetrix sessions, as jobs through your proxy, or in rounds your client sends itself. |
+| `perimeterx` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -405,6 +406,54 @@ let res = tmx
 A client that sends the profiling requests itself uses `tags` (the profiler script's URL, free) and `profile`: each round answers with the `requests` to send, in order; send the bodies of those with `await_body` back in the next round's `answers`, with the last `context`, until `done`.
 
 The price of a job is charged when it is sent and returned if it fails. `err.is_declined()` means no ThreatMetrix was found on the page: it is not charged; pass `org_id`, `session_id` and `host` if the page loads it another way.
+
+## PerimeterX
+
+PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `captcha` answers a block's captcha. Each call answers with the `requests` to send next: send them in order, put the response bodies of those with `await_body` in the next call's `answers` together with the last `context`, and call again until `done`.
+
+```rust
+use john_antibot::perimeterx::{self, Answer};
+
+let px = perimeterx::Client::new(&key);
+let mut input = perimeterx::RoundInput {
+    script,                                                         // init.js, as the site served it
+    page_url: "https://www.example.com/".into(),
+    script_url: "https://www.example.com/px/APPID/init.js".into(), // where the script was fetched from
+    ip: "203.0.113.9".into(),                                       // the address your client sends from
+    accept_language: "en-US,en;q=0.9".into(),
+    session: Some("my-session".into()),                             // keeps one device
+    ..Default::default()
+};
+loop {
+    let round = px.sensor(input.clone()).await?;
+    input.context = Some(round.context.clone());
+    input.answers.clear();
+    for req in &round.requests {
+        let (status, body) = send(req).await; // your client: method, url, headers, body, content_type, as round.user_agent
+        if req.await_body {
+            input.answers.push(Answer { n: Some(req.n), status: Some(status), body, ..Default::default() });
+        }
+    }
+    if round.done {
+        break;
+    }
+}
+// round.cookies: what the script set (such as _px3); put them in your jar
+```
+
+`captcha` is the same for a block: `page_url` is the blocked page, `script_url` the block's own captcha script URL with its query, and `script` that script's body. An answer names a request by `n`, or a script the page loads by `url`.
+
+| Result | Use |
+|---|---|
+| `round.requests` | What to send, in order, each `at_ms` milliseconds from the round's start. Those with `await_body`: send their response back in the next round's `answers`. |
+| `round.context` | The chain's state: send it in the next round. Keep `script` set on every round: it is sent only when the API asks for it. |
+| `round.done` | The chain is complete. |
+| `round.cookies` | What the script set that it can read, by name. |
+| `round.storage` | Pass it as `local_storage` in this device's next chain. |
+| `round.user_agent`, `round.headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
+| `round.session` | Pass it back to keep one device across calls. |
+
+Optional: `user_agent`, `app_id`, `uuid`, `vid` (read from `script_url` when absent), `page_html`, `session`, `dwell_ms`, `cookies`, `local_storage`. `err.is_script_required()` means the API does not hold the script a round named; keep `script` set and the client sends it. Free.
 
 ## Account
 

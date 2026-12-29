@@ -1,13 +1,13 @@
 # John Antibot SDKs
 
-Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon and ThreatMetrix APIs and your account's balance.
+Clients for the [John Antibot](https://antibot.johnavenue.com) DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs and your account's balance.
 
 | Language | Install | Docs |
 |---|---|---|
 | Go | `go get github.com/John-Antibot/sdk@latest` | below |
-| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.16.0/john-antibot-sdk-0.16.0.tgz` | [typescript](typescript) |
-| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.16.0#subdirectory=python"` | [python](python) |
-| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.16.0` | [rust](rust) |
+| TypeScript | `npm install https://github.com/John-Antibot/sdk/releases/download/v0.17.0/john-antibot-sdk-0.17.0.tgz` | [typescript](typescript) |
+| Python | `pip install "git+https://github.com/John-Antibot/sdk.git@v0.17.0#subdirectory=python"` | [python](python) |
+| Rust | `cargo add john-antibot --git https://github.com/John-Antibot/sdk --tag v0.17.0` | [rust](rust) |
 
 # Go
 
@@ -22,6 +22,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `threatmetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
+| `perimeterx` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -375,6 +376,64 @@ The price of a job is charged when it is sent and returned if it fails.
 | `IsRateLimited` | `429`: wait, then try again. |
 | `IsBadRequest` | The input was refused: the proxy, a field. |
 | `IsNotAvailable` | ThreatMetrix is not available on the API you call. |
+
+## PerimeterX
+
+PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `Sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `Captcha` answers a block's captcha. Each call answers with the `Requests` to send next: send them in order, put the response bodies of those marked `Await` in the next call's `Answers` together with the last `Context`, and call again until `Done`.
+
+```go
+px, _ := perimeterx.New(perimeterx.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
+in := perimeterx.RoundInput{
+    Script:         script,                                     // init.js, as the site served it
+    PageURL:        "https://www.example.com/",
+    ScriptURL:      "https://www.example.com/px/APPID/init.js", // where Script was fetched from
+    IP:             "203.0.113.9",                              // the address your client sends from
+    AcceptLanguage: "en-US,en;q=0.9",
+    Session:        "my-session",                               // keeps one device
+}
+for {
+    round, err := px.Sensor(ctx, in)
+    if err != nil {
+        return err
+    }
+    in.Context, in.Answers = round.Context, nil
+    for _, req := range round.Requests {
+        status, body := send(req) // your client: Method, URL, Headers, Body, ContentType, as round.UserAgent
+        if req.Await {
+            in.Answers = append(in.Answers, perimeterx.Answer{N: &req.N, Status: status, Body: body})
+        }
+    }
+    if round.Done {
+        break
+    }
+}
+// round.Cookies: what the script set (such as _px3); put them in your jar
+```
+
+`Captcha` is the same for a block: `PageURL` is the blocked page, `ScriptURL` the block's own captcha script URL with its query, and `Script` that script's body. An answer names a request by `N`, or a script the page loads by `URL`.
+
+| Result | Use |
+|---|---|
+| `Requests` | What to send, in order, each `AtMs` milliseconds from the round's start. Those marked `Await`: send their response back in the next round's `Answers`. |
+| `Context` | The chain's state: send it in the next round. Keep `Script` set on every round: it is sent only when the API asks for it. |
+| `Done` | The chain is complete. |
+| `Cookies` | What the script set that it can read, by name. |
+| `Storage` | Pass it as `LocalStorage` in this device's next chain. |
+| `UserAgent`, `Headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
+| `Session` | Pass it back to keep one device across calls. |
+
+Optional: `UserAgent`, `AppID`, `UUID`, `VID` (read from `ScriptURL` when empty), `PageHTML`, `Session`, `DwellMs`, `Cookies`, `LocalStorage`.
+
+### Errors
+
+| Check | Meaning |
+|---|---|
+| `IsScriptRequired` | The API does not hold the script a round named; keep `Script` set and the client sends it. Free. |
+| `IsInsufficientBalance` | The balance is below the price. |
+| `IsSiteNotApproved` | The site is not approved for your key. |
+| `IsRateLimited` | `429`: wait, then try again. |
+| `IsBadRequest` | The input was refused: a field, the script. |
+| `IsNotAvailable` | PerimeterX is not available on the API you call. |
 
 ## Account
 

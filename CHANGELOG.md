@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0 — 2026-12-28
+
+### Added
+
+- **PerimeterX** (Go, TypeScript, Python, Rust): `sensor` and `captcha` rounds, for a client that sends the requests itself: each
+  call answers with the requests to send next, until `done` (one resend on `422 script_required`). Chrome 156 to 158 on macOS;
+  `session` keeps one device.
+
 ## 0.16.0 — 2026-12-27
 
 ### Added

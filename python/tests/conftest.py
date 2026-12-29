@@ -102,7 +102,7 @@ class Blocking:
         setattr(self._target, name, value)
 
 
-ASYNC = {ja.DataDome: ja.AsyncDataDome, ja.Cloudflare: ja.AsyncCloudflare, ja.Recaptcha: ja.AsyncRecaptcha, ja.Kasada: ja.AsyncKasada, ja.Akamai: ja.AsyncAkamai, ja.Amazon: ja.AsyncAmazon, ja.Account: ja.AsyncAccount, ja.ThreatMetrix: ja.AsyncThreatMetrix}
+ASYNC = {ja.DataDome: ja.AsyncDataDome, ja.Cloudflare: ja.AsyncCloudflare, ja.Recaptcha: ja.AsyncRecaptcha, ja.Kasada: ja.AsyncKasada, ja.Akamai: ja.AsyncAkamai, ja.Amazon: ja.AsyncAmazon, ja.Account: ja.AsyncAccount, ja.ThreatMetrix: ja.AsyncThreatMetrix, ja.PerimeterX: ja.AsyncPerimeterX}
 
 
 @pytest.fixture(params=["sync", "async"])

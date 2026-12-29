@@ -66,7 +66,7 @@ def is_bad_request(err: BaseException) -> bool:
 
 
 def is_script_required(err: BaseException) -> bool:
-    """Akamai, Amazon, ThreatMetrix: 422 script_required, the API does not hold the script the call named. Free. A call with ``script`` is
+    """Akamai, Amazon, ThreatMetrix, PerimeterX: 422 script_required, the API does not hold the script the call named. Free. A call with ``script`` is
     sent again."""
     return isinstance(err, ApiError) and err.status == 422 and "script_required" in err.message
 
