@@ -34,8 +34,13 @@ type RoundInput struct {
 	Answers []Answer `json:"answers,omitempty"`
 	// Cookies are those a script can read, by name: the first round only, the context carries them after.
 	Cookies map[string]string `json:"cookies,omitempty"`
+	// ScriptHeaders are the response headers of the script fetch (lower-case names, set-cookie omitted): the first round
+	// only, the context carries them after.
+	ScriptHeaders map[string]string `json:"scriptHeaders,omitempty"`
 	// LocalStorage is the Storage of this device's last result: the first round only, the context carries it after.
 	LocalStorage map[string]string `json:"localStorage,omitempty"`
+	// SessionStorage is the sessionStorage of this device: the first round only, the context carries it after.
+	SessionStorage map[string]string `json:"sessionStorage,omitempty"`
 }
 
 // Answer is the response to a request marked Await, or the body of a script the page loads. Name the request by N, or a script by
@@ -49,6 +54,8 @@ type Answer struct {
 	// Body is the response body. An empty one with no Status says the fetch failed, and the round asks for the request again.
 	Body        string `json:"body"`
 	ContentType string `json:"contentType,omitempty"`
+	// Headers are the response headers (lower-case names, set-cookie omitted) when the client has them.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // Request is one request for your client to send.
@@ -78,9 +85,11 @@ type RoundResult struct {
 	// Cookies are what the page's script set that it can read (such as _px3), by name. Put them in your jar.
 	Cookies map[string]string `json:"cookies,omitempty"`
 	// Storage is what the script wrote to localStorage: send it as LocalStorage in this device's next chain.
-	Storage   map[string]string `json:"storage,omitempty"`
-	Headers   map[string]string `json:"headers"` // the client hints of the device
-	Session   string            `json:"session"`
-	UserAgent string            `json:"userAgent"`
-	AppID     string            `json:"appId"`
+	Storage map[string]string `json:"storage,omitempty"`
+	// SessionStorage is what the script wrote to sessionStorage: send it as SessionStorage in this device's next chain.
+	SessionStorage map[string]string `json:"sessionStorage,omitempty"`
+	Headers        map[string]string `json:"headers"` // the client hints of the device
+	Session        string            `json:"session"`
+	UserAgent      string            `json:"userAgent"`
+	AppID          string            `json:"appId"`
 }

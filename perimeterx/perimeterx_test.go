@@ -238,6 +238,29 @@ func TestErrorsAreMapped(t *testing.T) {
 	}
 }
 
+func TestScriptHeadersAndAnswerHeadersAreSent(t *testing.T) {
+	in := input()
+	in.ScriptHeaders = map[string]string{"server-timing": `timings;desc="S";dur=1`}
+	in.SessionStorage = map[string]string{"k": "v"}
+	zero := 0
+	in.Context = "ctx"
+	in.Answers = []Answer{{N: &zero, Status: 200, Body: "ok", Headers: map[string]string{"x-served-by": "Fastly-CG"}}}
+	c := serve(t, func(n int, path string, body map[string]any) (int, string) {
+		sh, _ := body["scriptHeaders"].(map[string]any)
+		ss, _ := body["sessionStorage"].(map[string]any)
+		answers, _ := body["answers"].([]any)
+		a, _ := answers[0].(map[string]any)
+		ah, _ := a["headers"].(map[string]any)
+		if sh["server-timing"] != `timings;desc="S";dur=1` || ss["k"] != "v" || ah["x-served-by"] != "Fastly-CG" {
+			t.Errorf("body %v", body)
+		}
+		return 200, roundReply
+	})
+	if _, err := c.Sensor(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLargeBodiesAreGzipped(t *testing.T) {
 	var encoding string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
