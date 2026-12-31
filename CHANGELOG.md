@@ -6,7 +6,7 @@
 
 - **PerimeterX** (Go, TypeScript, Python, Rust): `sensor` and `captcha` rounds, for a client that sends the requests itself: each
   call answers with the requests to send next, until `done` (one resend on `422 script_required`). Chrome 156 to 158 on macOS;
-  `session` keeps one device.
+  `session` keeps one device. Go also passes script/response headers (`RoundInput.ScriptHeaders`, `Answer.Headers`) and `sessionStorage` through rounds.
 
 ## 0.16.0 — 2026-12-27
 
