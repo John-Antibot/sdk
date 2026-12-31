@@ -1,9 +1,9 @@
 mod common;
 
 use common::{Mock, Request, keys, reply, serve};
-use john_antibot::perimeterx::{self, Answer, RoundInput};
+use john_antibot::perimeterx::{self, Input};
 
-const ROUND: &str = r#"{"context":"next","done":false,"suspended":true,"appId":"PXAPP","userAgent":"UA","session":"s1","headers":{"sec-ch-ua-mobile":"?0"},"cookies":{"_pxvid":"v"},"storage":{"k":"v"},"requests":[{"id":"r1","n":1,"role":"collector","kind":"xhr","method":"POST","url":"https://c.example.net/api/v2/collector","body":"payload=A","atMs":16,"await":true}]}"#;
+const RESULT: &str = r#"{"task":"sensor","cookies":{"_px3":"earned","_pxvid":"v"},"userAgent":"UA","session":"s1","headers":{"sec-ch-ua-mobile":"?0"},"storage":{"k":"v"}}"#;
 
 fn client(m: &Mock) -> perimeterx::Client {
     perimeterx::Client::builder("key")
@@ -12,234 +12,134 @@ fn client(m: &Mock) -> perimeterx::Client {
         .unwrap()
 }
 
-fn input() -> RoundInput {
-    RoundInput {
-        script: "SCRIPT".into(),
+fn input() -> Input {
+    Input {
         page_url: "https://shop.example.com/".into(),
-        script_url: "https://shop.example.com/px/PXAPP/init.js".into(),
-        ip: "203.0.113.9".into(),
-        accept_language: "en-US".into(),
+        proxy: "http://user:pass@8.8.8.8:1080".into(),
+        script_url: Some("https://shop.example.com/px/PXAPP/init.js".into()),
+        user_agent: Some("UA".into()),
+        session: Some("s1".into()),
+        cookies: [("a".to_string(), "b".to_string())].into(),
         ..Default::default()
     }
 }
 
 #[tokio::test]
-async fn sensor_sends_the_round_to_its_path() {
-    let m = serve(|_: &Request, _| reply(200, ROUND)).await;
-    let out = client(&m).sensor(input()).await.unwrap();
-    assert_eq!(
-        (
-            out.context.as_str(),
-            out.done,
-            out.suspended,
-            out.app_id.as_str(),
-            out.session.as_str()
+async fn solve_sensor_submits_and_polls() {
+    let m = serve(|_: &Request, n| match n {
+        0 => reply(202, r#"{"id":"job_1","state":"queued"}"#),
+        1 => reply(200, r#"{"id":"job_1","state":"running"}"#),
+        _ => reply(
+            200,
+            &format!(r#"{{"id":"job_1","state":"done","task":"sensor","result":{RESULT}}}"#),
         ),
-        ("next", false, true, "PXAPP", "s1")
-    );
-    assert_eq!(out.cookies["_pxvid"], "v");
-    assert_eq!(out.storage["k"], "v");
+    })
+    .await;
+    let out = client(&m).solve_sensor(input()).await.unwrap();
+    assert_eq!(out.task, "sensor");
+    assert_eq!(out.px3(), Some("earned"));
+    assert_eq!(out.user_agent, "UA");
     assert_eq!(out.headers["sec-ch-ua-mobile"], "?0");
-    let r = &out.requests[0];
-    assert_eq!(
-        (r.id.as_str(), r.n, r.role.as_str()),
-        ("r1", 1, "collector")
-    );
-    assert_eq!(r.body.as_deref(), Some("payload=A"));
-    assert!(r.await_body && r.at_ms == 16);
+    assert_eq!(out.storage["k"], "v");
     let reqs = m.requests();
     assert_eq!(reqs[0].method, "POST");
     assert_eq!(reqs[0].path, "/v1/perimeterx/sensor");
     assert_eq!(reqs[0].header("x-api-key"), Some("key"));
     assert_eq!(
         reqs[0].keys(),
-        keys(&["acceptLanguage", "ip", "pageUrl", "script", "scriptUrl"])
+        keys(&[
+            "cookies",
+            "pageUrl",
+            "proxy",
+            "scriptUrl",
+            "session",
+            "userAgent"
+        ])
     );
+    assert_eq!(reqs[0].json()["cookies"]["a"], "b");
+    assert_eq!(reqs[1].path, "/v1/perimeterx/jobs/job_1");
 }
 
 #[tokio::test]
-async fn captcha_has_its_own_path_and_sends_answers_as_given() {
-    let m =
-        serve(|_: &Request, _| reply(200, r#"{"context":"c1","done":true,"requests":[]}"#)).await;
+async fn captcha_uses_its_route_and_all_fields() {
+    let m = serve(|_: &Request, n| match n {
+        0 => reply(202, r#"{"id":"job_2","state":"queued"}"#),
+        _ => reply(200, r#"{"id":"job_2","state":"done","task":"captcha","result":{"task":"captcha","cookies":{"_px3":"x"},"userAgent":"UA"}}"#),
+    })
+    .await;
     let out = client(&m)
-        .captcha(RoundInput {
-            context: Some("ctx".into()),
-            uuid: Some("u1".into()),
+        .solve_captcha(Input {
+            page_url: "https://site/blocked".into(),
+            proxy: "8.8.8.8:80".into(),
+            script_url: Some("https://site/captcha.js?u=1".into()),
             dwell_ms: Some(15_000),
-            answers: vec![
-                Answer {
-                    n: Some(0),
-                    status: Some(200),
-                    body: r#"{"do":null}"#.into(),
-                    content_type: Some("application/json".into()),
-                    ..Default::default()
-                },
-                Answer {
-                    n: Some(3),
-                    ..Default::default()
-                },
-                Answer {
-                    url: Some("https://c.example.net/main.min.js".into()),
-                    body: "JS".into(),
-                    ..Default::default()
-                },
-            ],
-            ..input()
+            timeout: Some(std::time::Duration::from_secs(90)),
+            ..Default::default()
         })
         .await
         .unwrap();
-    assert!(out.done);
+    assert_eq!(out.task, "captcha");
     let reqs = m.requests();
     assert_eq!(reqs[0].path, "/v1/perimeterx/captcha");
-    assert_eq!(
-        reqs[0].json()["answers"].to_string(),
-        r#"[{"body":"{\"do\":null}","contentType":"application/json","n":0,"status":200},{"body":"","n":3},{"body":"JS","url":"https://c.example.net/main.min.js"}]"#
-    );
-    assert_eq!(reqs[0].json()["uuid"], "u1");
+    assert_eq!(reqs[0].json()["scriptUrl"], "https://site/captcha.js?u=1");
     assert_eq!(reqs[0].json()["dwellMs"], 15_000);
+    assert_eq!(reqs[0].json()["timeoutMs"], 90_000);
+    assert!(!reqs[0].json().contains_key("acceptLanguage"));
+    assert_eq!(reqs[1].query.as_deref(), Some("wait=25"));
 }
 
 #[tokio::test]
-async fn the_script_is_named_by_the_context_then_the_hash_then_the_body() {
-    let m = serve(|_: &Request, _| reply(200, ROUND)).await;
-    let c = client(&m);
-    for (context, hash) in [(Some("ctx"), Some("H")), (None, Some("H")), (None, None)] {
-        c.sensor(RoundInput {
-            context: context.map(Into::into),
-            script_hash: hash.map(Into::into),
-            ..input()
-        })
-        .await
-        .unwrap();
-    }
-    let sent: Vec<_> = m
-        .requests()
-        .iter()
-        .map(|r| {
-            let b = r.json();
-            ["context", "scriptHash", "script"]
-                .map(|k| b.get(k).and_then(|v| v.as_str()).map(String::from))
-        })
-        .collect();
-    let some = |v: &str| Some(v.to_string());
-    assert_eq!(
-        sent,
-        vec![
-            [some("ctx"), None, None],
-            [None, some("H"), None],
-            [None, None, some("SCRIPT")]
-        ]
-    );
-}
-
-#[tokio::test]
-async fn the_script_is_sent_only_when_asked() {
-    for hash in [None, Some("HASH")] {
-        let m = serve(|_: &Request, n| match n {
-            0 => reply(422, r#"{"error":"script_required"}"#),
-            _ => reply(200, ROUND),
+async fn failed_and_declined_jobs_are_job_errors() {
+    for (state, declined) in [("failed", false), ("declined", true)] {
+        let m = serve(move |_: &Request, n| {
+            if n == 0 {
+                reply(202, r#"{"id":"job_3","state":"queued"}"#)
+            } else {
+                reply(200, &format!(r#"{{"id":"job_3","state":"{state}","error":"the sensor chain ended without _px3","retry":{declined}}}"#))
+            }
         })
         .await;
-        let out = client(&m)
-            .sensor(RoundInput {
-                context: Some("ctx".into()),
-                script_hash: hash.map(Into::into),
-                ..input()
-            })
-            .await
-            .unwrap();
-        assert_eq!(out.context, "next");
-        let reqs = m.requests();
-        assert_eq!(reqs.len(), 2);
-        assert!(!reqs[0].json().contains_key("script") && reqs[0].json()["context"] == "ctx");
-        assert!(!reqs[0].json().contains_key("scriptHash"));
-        assert_eq!(reqs[1].json()["script"], "SCRIPT");
-        assert_eq!(reqs[1].json()["context"], "ctx");
-        assert!(!reqs[1].json().contains_key("scriptHash"));
+        let err = client(&m).solve_sensor(input()).await.unwrap_err();
+        assert!(err.to_string().contains("_px3"), "{err}");
+        assert_eq!(err.is_declined(), declined);
     }
 }
 
 #[tokio::test]
-async fn script_required_is_asked_once() {
-    let m = serve(|_: &Request, _| reply(422, r#"{"error":"script_required"}"#)).await;
-    let c = client(&m);
-    let err = c.sensor(input()).await.unwrap_err();
-    assert!(err.is_script_required());
-    assert_eq!(m.requests().len(), 1); // the body already went
-    let err = c
-        .captcha(RoundInput {
-            context: Some("ctx".into()),
-            ..input()
-        })
-        .await
-        .unwrap_err();
-    assert!(err.is_script_required());
-    assert_eq!(m.requests().len(), 3);
-}
-
-#[tokio::test]
-async fn the_reply_needs_a_context() {
-    let m = serve(|_: &Request, _| reply(200, r#"{"done":true,"requests":[]}"#)).await;
-    let err = client(&m).sensor(input()).await.unwrap_err();
-    assert!(err.to_string().contains("without a context"), "{err}");
-}
-
-#[tokio::test]
-async fn a_round_without_its_fields_is_refused_before_any_call() {
-    let m = serve(|_: &Request, _| reply(200, ROUND)).await;
+async fn inputs_are_refused_before_any_call() {
+    let m = serve(|_: &Request, _| reply(200, "{}")).await;
     let c = client(&m);
     let err = c
-        .sensor(RoundInput {
-            script: String::new(),
+        .solve_sensor(Input {
+            proxy: String::new(),
             ..input()
         })
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("script, script_hash or context"),
+        err.to_string().contains("needs page_url and a proxy"),
         "{err}"
     );
-    for broken in [
-        RoundInput {
+    let err = c
+        .submit_captcha(Input {
             page_url: String::new(),
             ..input()
-        },
-        RoundInput {
-            script_url: String::new(),
-            ..input()
-        },
-        RoundInput {
-            ip: String::new(),
-            ..input()
-        },
-        RoundInput {
-            accept_language: String::new(),
-            ..input()
-        },
-    ] {
-        let err = c.captcha(broken).await.unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("page_url, script_url, ip and accept_language"),
-            "{err}"
-        );
-    }
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("needs page_url and a proxy"),
+        "{err}"
+    );
     assert!(m.requests().is_empty());
 }
 
 #[tokio::test]
 async fn errors_are_mapped() {
-    for status in [400u16, 402, 403, 429, 501] {
-        let m = serve(move |_: &Request, _| reply(status, r#"{"error":"no"}"#)).await;
-        let err = client(&m).sensor(input()).await.unwrap_err();
-        assert!(err.to_string().contains("no"), "{err}");
-        assert!(!err.is_script_required());
-        match status {
-            400 => assert!(err.is_bad_request()),
-            402 => assert!(err.is_insufficient_balance()),
-            403 => assert!(err.is_site_not_approved()),
-            429 => assert!(err.is_rate_limited()),
-            _ => assert!(matches!(err, john_antibot::Error::Api { status: 501, .. })),
-        }
-    }
+    let m = serve(|_: &Request, _| reply(403, r#"{"error":"site not approved"}"#)).await;
+    let err = client(&m).solve_sensor(input()).await.unwrap_err();
+    assert!(
+        err.is_site_not_approved() && err.to_string().contains("site not approved"),
+        "{err}"
+    );
 }

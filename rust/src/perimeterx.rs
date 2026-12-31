@@ -1,28 +1,20 @@
-//! PerimeterX (HUMAN). [`Client::sensor`] and [`Client::captcha`] are for a client that sends the requests itself: each call is
-//! one round and answers with the requests to send next.
+//! PerimeterX (HUMAN): earn a session's cookies (`sensor`) or answer a block's press-and-hold (`captcha`), as a job through
+//! your own proxy. The worker loads the page and the site's PX script through the proxy, runs the served script in a live
+//! sandbox, and answers with the cookies and the user agent the solve earned.
 //!
 //! ```no_run
 //! use john_antibot::perimeterx;
 //!
-//! # async fn run(script: String) -> john_antibot::Result<()> {
+//! # async fn run() -> john_antibot::Result<()> {
 //! let px = perimeterx::Client::new(&std::env::var("JOHNANTIBOT_API_KEY").unwrap());
-//! let mut input = perimeterx::RoundInput {
-//!     script,
-//!     page_url: "https://www.example.com/".into(),
-//!     script_url: "https://www.example.com/px/APPID/init.js".into(), // where the script was fetched from
-//!     ip: "203.0.113.9".into(),                                      // the address your client sends from
-//!     accept_language: "en-US,en;q=0.9".into(),
-//!     ..Default::default()
-//! };
-//! loop {
-//!     let round = px.sensor(input.clone()).await?;
-//!     // send round.requests in order (your proxy, your cookie jar), keeping the bodies of those with `await_body`
-//!     if round.done {
-//!         break;
-//!     }
-//!     input.context = Some(round.context);
-//!     input.answers = vec![/* perimeterx::Answer { n: Some(request.n), body, ..Default::default() } */];
-//! }
+//! let res = px
+//!     .solve_sensor(perimeterx::Input {
+//!         page_url: "https://www.example.com/".into(),
+//!         proxy: "http://user:pass@host:port".into(),
+//!         ..Default::default()
+//!     })
+//!     .await?;
+//! println!("{} {}", res.user_agent, res.px3().unwrap_or(""));
 //! # Ok(())
 //! # }
 //! ```
@@ -31,13 +23,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::http::{Builder, Core, put};
-use crate::{Error, Result};
+use crate::http::{Builder, Core, put, put_millis};
+use crate::{Error, Result, jobs};
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// A PerimeterX job.
+pub type Job = crate::Job<Solution>;
 
 /// Sends API calls. Cheap to clone; safe to share across tasks.
 #[derive(Debug, Clone)]
@@ -54,138 +49,117 @@ impl Builder<Client> {
     }
 }
 
-/// One round, whichever the task. The first sends `script` (or `script_hash`); each later one the last result's `context` and,
-/// in `answers`, the bodies of the requests marked `await_body`. Keep `script` set: it is sent only when the API asks for it.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoundInput {
-    /// The PerimeterX script, as the site served it: for [`Client::sensor`] the sensor script (`init.js`, or `main.min.js` from
-    /// the PerimeterX cloud), for [`Client::captcha`] the block's captcha script.
-    #[serde(skip)]
-    pub script: String,
-    /// Sent in place of `script` on the first round: its SHA-256 in lowercase hex.
-    #[serde(skip)]
-    pub script_hash: Option<String>,
-    /// The last result's `context`. `None` starts a chain.
-    #[serde(skip)]
-    pub context: Option<String>,
-    /// The page the script runs on; for a captcha, the blocked page. The site must be approved for your key.
+/// A sensor or captcha job: the page and the proxy (the same fields for either task).
+#[derive(Debug, Clone, Default)]
+pub struct Input {
+    /// The page the sensor runs on (or the blocked page for a captcha). The site must be approved for your key.
     pub page_url: String,
-    /// That page's HTML.
-    pub page_html: Option<String>,
-    /// The URL `script` was fetched from. For a captcha, the block's own script URL, with its query.
-    pub script_url: String,
-    /// Read from `script_url` when absent: the app id from its path.
-    pub app_id: Option<String>,
-    /// The block's uuid; read from `script_url`'s query when absent. A captcha needs it.
-    pub uuid: Option<String>,
-    /// The block's vid; read from `script_url`'s query when absent.
-    pub vid: Option<String>,
-    /// Chrome 156 to 158 on macOS; absent: the API picks one, and the result's `user_agent` says which. Send every request with it.
+    /// The proxy the solve goes through (`http://user:pass@host:port`, `socks5://...`, `host:port:user:pass`, ...). It must
+    /// have a public address and hold it: the cookies are for the address it exits from.
+    pub proxy: String,
+    /// The sensor script's URL (init.js or main.min.js), or the block's captcha script URL with its query; absent, the API
+    /// reads it off the page.
+    pub script_url: Option<String>,
+    /// Your client's user agent (the exact one of a Chrome 156, 157 or 158 on macOS); absent: use [`Solution::user_agent`].
     pub user_agent: Option<String>,
-    /// The address your client sends the requests from.
-    pub ip: String,
-    /// That browser's Accept-Language value.
-    pub accept_language: String,
-    /// Keeps the same device across rounds and calls.
+    /// The Accept-Language the solve sends (default `en-US,en;q=0.9`).
+    pub accept_language: Option<String>,
+    /// Names the device: the same session is the same device.
     pub session: Option<String>,
     /// How long the script runs on the page, 1,000 to 90,000; absent is the API's choice.
     pub dwell_ms: Option<u32>,
-    /// The responses to the last round's requests marked `await_body`.
-    pub answers: Vec<Answer>,
-    /// The cookies a script can read, by name: the first round only, the context carries them after.
+    /// Cookies seeding the jar for the page host (bare name/value pairs).
     pub cookies: BTreeMap<String, String>,
-    /// The `storage` of this device's last result: the first round only, the context carries it after.
+    /// Storage seeding the page's storage (this device's last result, for example).
     pub local_storage: BTreeMap<String, String>,
+    /// sessionStorage seeding the page's storage (this device's last result, for example).
+    pub session_storage: BTreeMap<String, String>,
+    /// The job's wall, from 10 to 300 seconds; absent is 120.
+    pub timeout: Option<Duration>,
 }
 
-/// The response to a request marked `await_body`, or the body of a script the page loads.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Answer {
-    /// The request's `n`. `None` for the body of a script, which `url` names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub n: Option<u32>,
-    /// The script's URL, when it is not a request of a round.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// The HTTP status.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<u16>,
-    /// The body. An empty one with no `status` says the fetch failed: the round asks for the request again.
-    pub body: String,
-    /// Its Content-Type.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_type: Option<String>,
-}
+/// A captcha job: the same fields, with `script_url` the block's captcha script when you know it.
+pub type CaptchaInput = Input;
 
-/// One request for your client to send.
+/// What a finished PerimeterX job holds.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Request {
-    /// The request's id.
-    pub id: String,
-    /// The request's number: `n` of its answer.
-    pub n: u32,
-    /// What it is for.
-    pub role: String,
-    /// `script`, `iframe`, `img`, `xhr`, `fetch`, `beacon` or `webrtc`.
-    pub kind: String,
-    /// The HTTP method.
-    pub method: String,
-    /// The URL.
-    pub url: String,
-    /// The body.
-    pub body: Option<String>,
-    /// The body's Content-Type.
-    pub content_type: Option<String>,
-    /// Headers of this request.
-    pub headers: BTreeMap<String, String>,
-    /// When to send it, in milliseconds from the round's start.
-    pub at_ms: u32,
-    /// Send its response body in the next round.
-    #[serde(rename = "await")]
-    pub await_body: bool,
-}
-
-/// One round: send `requests` in order, then, unless `done`, call again.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct RoundResult {
-    /// The requests to send, in order.
-    pub requests: Vec<Request>,
-    /// The chain is complete once `requests` are sent.
-    pub done: bool,
-    /// The round stopped at a request marked `await_body`.
-    pub suspended: bool,
-    /// The chain's state: send it in the next round.
-    pub context: String,
-    /// What the page's script set that it can read, such as `_px3`, by name: put them in your jar.
+pub struct Solution {
+    /// The task: `sensor` or `captcha`.
+    pub task: String,
+    /// The cookies a browser on the page would send now, by name: `_px3`, `_pxvid`, `_pxde` and the ones the solve left.
     pub cookies: BTreeMap<String, String>,
-    /// What the script wrote to localStorage: send it as `local_storage` in this device's next chain.
-    pub storage: BTreeMap<String, String>,
-    /// The client hints of the device.
-    pub headers: BTreeMap<String, String>,
-    /// Continues this browser identity in another round or chain.
-    pub session: String,
-    /// The browser the round was made as.
+    /// The browser the cookies are for: send it in each request to the site, from the same proxy.
     pub user_agent: String,
+    /// The device the solve ran as: send it as `session` in the next job for the same site session.
+    pub session: String,
+    /// The browser's client hints for `user_agent`.
+    pub headers: BTreeMap<String, String>,
+    /// What the script wrote to localStorage: send it in this device's next job.
+    pub storage: BTreeMap<String, String>,
+    /// What the script wrote to sessionStorage: send it in this device's next job.
+    pub session_storage: BTreeMap<String, String>,
     /// The site's PerimeterX app id.
     pub app_id: String,
+    /// The address the site saw.
+    pub exit_ip: String,
+    /// How many requests the solve made.
+    pub requests: i64,
+    /// How long the solve took, in milliseconds.
+    pub ms: i64,
 }
 
-/// An input as a request body: what is absent or empty is left out.
-fn body(input: &impl Serialize) -> Result<Map<String, Value>> {
-    let Ok(Value::Object(mut body)) = serde_json::to_value(input) else {
-        return Err(Error::Input("perimeterx: encode request".into()));
-    };
-    body.retain(|_, v| match v {
-        Value::Null => false,
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-        _ => true,
-    });
+impl Solution {
+    /// The value of one cookie (absent when it has none).
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookies.get(name).map(String::as_str)
+    }
+
+    /// The `_px3` cookie of the result, when it has one.
+    pub fn px3(&self) -> Option<&str> {
+        self.cookie("_px3")
+    }
+}
+
+fn input_body(input: &Input, what: &str) -> Result<Map<String, Value>> {
+    if input.page_url.is_empty() || input.proxy.is_empty() {
+        return Err(Error::Input(format!(
+            "perimeterx: {what} needs page_url and a proxy"
+        )));
+    }
+    let mut body = Map::new();
+    put(&mut body, "pageUrl", Some(&input.page_url));
+    put(&mut body, "proxy", Some(&input.proxy));
+    put(&mut body, "scriptUrl", input.script_url.as_deref());
+    put(&mut body, "userAgent", input.user_agent.as_deref());
+    put(
+        &mut body,
+        "acceptLanguage",
+        input.accept_language.as_deref(),
+    );
+    put(&mut body, "session", input.session.as_deref());
+    if let Some(d) = input.dwell_ms.filter(|v| *v > 0) {
+        body.insert("dwellMs".into(), Value::from(d));
+    }
+    if !input.cookies.is_empty() {
+        body.insert(
+            "cookies".into(),
+            serde_json::to_value(&input.cookies).unwrap_or(Value::Null),
+        );
+    }
+    if !input.local_storage.is_empty() {
+        body.insert(
+            "localStorage".into(),
+            serde_json::to_value(&input.local_storage).unwrap_or(Value::Null),
+        );
+    }
+    if !input.session_storage.is_empty() {
+        body.insert(
+            "sessionStorage".into(),
+            serde_json::to_value(&input.session_storage).unwrap_or(Value::Null),
+        );
+    }
+    put_millis(&mut body, input.timeout);
     Ok(body)
 }
 
@@ -201,7 +175,7 @@ impl Client {
             .expect("john_antibot: build HTTP client")
     }
 
-    /// A builder: `org_key`, `endpoint`, `timeout` (one call; default 60 s), `http_client`.
+    /// A builder: `org_key`, `endpoint`, `timeout` (one call; default 40 s), `http_client`.
     pub fn builder(api_key: &str) -> Builder<Client> {
         Builder::new(api_key)
     }
@@ -211,62 +185,37 @@ impl Client {
         &self.0.endpoint
     }
 
-    /// One round of the regular session: the requests to send next. A `422 script_required` is answered once by sending
-    /// `script`.
-    pub async fn sensor(&self, input: RoundInput) -> Result<RoundResult> {
-        self.round("/sensor", input).await
+    /// Earns a session's PerimeterX cookies at `page_url` and waits for them.
+    pub async fn solve_sensor(&self, input: Input) -> Result<Solution> {
+        let job = self.submit_sensor(input).await?;
+        self.wait(&job).await
     }
 
-    /// One round of a block's captcha: the requests to send next. A `422 script_required` is answered once by sending `script`.
-    pub async fn captcha(&self, input: RoundInput) -> Result<RoundResult> {
-        self.round("/captcha", input).await
+    /// Answers a block's captcha at `page_url` and waits for the result.
+    pub async fn solve_captcha(&self, input: CaptchaInput) -> Result<Solution> {
+        let job = self.submit_captcha(input).await?;
+        self.wait(&job).await
     }
 
-    async fn round(&self, path: &str, input: RoundInput) -> Result<RoundResult> {
-        let context = input.context.as_deref().filter(|v| !v.is_empty());
-        let hash = input.script_hash.as_deref().filter(|v| !v.is_empty());
-        if input.script.is_empty() && context.is_none() && hash.is_none() {
-            return Err(Error::Input(
-                "perimeterx: a round needs script, script_hash or context".into(),
-            ));
-        }
-        if [
-            &input.page_url,
-            &input.script_url,
-            &input.ip,
-            &input.accept_language,
-        ]
-        .iter()
-        .any(|v| v.is_empty())
-        {
-            return Err(Error::Input(
-                "perimeterx: a round needs page_url, script_url, ip and accept_language".into(),
-            ));
-        }
-        let mut body = body(&input)?;
-        // The script is named by the context when there is one, else by its hash, else by its body.
-        match (context, hash) {
-            (Some(context), _) => put(&mut body, "context", Some(context)),
-            (None, Some(hash)) => put(&mut body, "scriptHash", Some(hash)),
-            (None, None) => put(&mut body, "script", Some(&input.script)),
-        }
-        let out: RoundResult = if body.contains_key("script") || input.script.is_empty() {
-            self.0.post(path, body).await?
-        } else {
-            match self.0.post(path, body.clone()).await {
-                Err(err) if err.is_script_required() => {
-                    body.remove("scriptHash");
-                    put(&mut body, "script", Some(&input.script));
-                    self.0.post(path, body).await?
-                }
-                other => other?,
-            }
-        };
-        if out.context.is_empty() {
-            return Err(Error::Decode(
-                "perimeterx: the API answered without a context".into(),
-            ));
-        }
-        Ok(out)
+    /// Sends a sensor job and returns it queued. The price is charged now and returned if the job fails or is declined.
+    pub async fn submit_sensor(&self, input: Input) -> Result<Job> {
+        jobs::submit(&self.0, "/sensor", input_body(&input, "a sensor solve")?).await
+    }
+
+    /// Sends a captcha job and returns it queued.
+    pub async fn submit_captcha(&self, input: CaptchaInput) -> Result<Job> {
+        jobs::submit(&self.0, "/captcha", input_body(&input, "a captcha solve")?).await
+    }
+
+    /// Reads a job. With `wait` above zero the call returns as soon as the job has ended, or after `wait` (up to 25 seconds)
+    /// with the state it has.
+    pub async fn job(&self, id: &str, wait: Duration) -> Result<Job> {
+        jobs::get(&self.0, id, wait).await
+    }
+
+    /// Follows a job until it ends. A job that failed or was declined is an [`Error::Job`]. Dropping the future ends the wait,
+    /// not the job.
+    pub async fn wait(&self, job: &Job) -> Result<Solution> {
+        jobs::wait(&self.0, job).await
     }
 }

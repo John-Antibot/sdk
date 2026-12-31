@@ -15,10 +15,10 @@ npm install https://github.com/John-Antibot/sdk/releases/download/v0.17.0/john-a
 | `Akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `Amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `ThreatMetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
-| `PerimeterX` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
+| `PerimeterX` | PerimeterX sensor and captcha solves, as jobs through your proxy. |
 | `Account` | The balance of your key's account. |
 
-Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX 60 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
+Each client takes `{ apiKey, orgKey?, endpoint?, timeoutMs?, fetch? }`. Software you distribute under an organization also sets `orgKey` (sent as `x-org-key`) next to each user's own `apiKey`. `endpoint` is the API base URL, `https://antibot.johnavenue.com` by default. `timeoutMs` bounds one HTTP call (DataDome and Akamai 60 s, ThreatMetrix and PerimeterX 40 s, Cloudflare and reCAPTCHA 40 s, Account 20 s). Every call takes a `signal` (an `AbortSignal`) in its input or options.
 
 ## DataDome
 
@@ -323,47 +323,23 @@ The price of a job is charged when it is sent and returned if it fails. `isDecli
 
 ## PerimeterX
 
-PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `captcha` answers a block's captcha. Each call answers with the `requests` to send next: send them in order, put the response bodies of those marked `await` in the next call's `answers` together with the last `context`, and call again until `done`.
+PerimeterX (HUMAN) is solved as a job through your own proxy: `solveSensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `solveCaptcha` answers a block's press-and-hold. The API loads the page and script through your proxy, runs the served script in a live sandbox and answers with the cookies and the user agent the solve earned. `submitSensor`, `submitCaptcha`, `job` and `wait` do the same in steps.
 
 ```ts
-import { PerimeterX, type PerimeterXAnswer } from '@john-antibot/sdk'
+import { PerimeterX } from '@john-antibot/sdk'
 
 const px = new PerimeterX({ apiKey: process.env.JOHNANTIBOT_API_KEY })
-const call = {
+const res = await px.solveSensor({
   pageUrl: 'https://www.example.com/',
-  scriptUrl: 'https://www.example.com/px/APPID/init.js', // where the script was fetched from
-  ip: '203.0.113.9', // the address your client sends from
-  acceptLanguage: 'en-US,en;q=0.9',
+  proxy: 'http://user:pass@host:port',
   session: 'my-session', // keeps one device
-}
-let context: string | undefined
-let answers: PerimeterXAnswer[] = []
-for (;;) {
-  const round = await px.sensor({ ...call, script, context, answers }) // script: init.js, as the site served it
-  context = round.context
-  answers = []
-  for (const req of round.requests) {
-    const { status, body } = await send(req) // your client: method, url, headers, body, contentType, as round.userAgent
-    if (req.await) answers.push({ n: req.n, status, body })
-  }
-  if (round.done) break
-}
-// round.cookies: what the script set (such as _px3); put them in your jar
+})
+// res.cookies (such as _px3), res.userAgent (send every request with it), res.storage, res.sessionStorage
 ```
 
-`captcha` is the same for a block: `pageUrl` is the blocked page, `scriptUrl` the block's own captcha script URL with its query, and `script` that script's body. An answer names a request by `n`, or a script the page loads by `url`.
+`solveCaptcha` takes the same fields; `scriptUrl` is the block's captcha script URL with its query when you know it, and `pageUrl` the blocked page (or its 412 JSON). Optional: `scriptUrl`, `userAgent` (Chrome 156 to 158 on macOS; omit to get one in `result.userAgent`), `acceptLanguage`, `session`, `dwellMs`, `cookies`, `localStorage`, `sessionStorage`, `timeoutMs`.
 
-| Result | Use |
-|---|---|
-| `round.requests` | What to send, in order, each `atMs` milliseconds from the round's start. Those marked `await`: send their response back in the next round's `answers`. |
-| `round.context` | The chain's state: send it in the next round. Keep `script` set on every round: it is sent only when the API asks for it. |
-| `round.done` | The chain is complete. |
-| `round.cookies` | What the script set that it can read, by name. |
-| `round.storage` | Pass it as `localStorage` in this device's next chain. |
-| `round.userAgent`, `round.headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
-| `round.session` | Pass it back to keep one device across calls. |
-
-Optional: `userAgent`, `appId`, `uuid`, `vid` (read from `scriptUrl` when omitted), `pageHtml`, `session`, `dwellMs`, `cookies`, `localStorage`. `isScriptRequired(err)` means the API does not hold the script a round named; keep `script` set and the client sends it. Free.
+`result.cookies` holds the cookies a browser on the page would send now (`_px3`, `_pxvid`, `_pxde`, ...) and `result.userAgent` the browser they are for: spend them from the same proxy exit with it. A failed or declined job rejects with `JobError` (`isDeclined(err)`); the price is returned on failure.
 
 ## Account
 

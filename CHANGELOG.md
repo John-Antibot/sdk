@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.18.0 — 2026-12-30
+
+### Changed (breaking)
+
+- **PerimeterX** (Go, TypeScript, Python, Rust): `sensor` and `captcha` are now **jobs through your proxy**, replacing the
+  caller-driven rounds API (`context`/`answers`/per-round requests are gone). Submit a page and your proxy; the API loads the
+  page and the site's PX script through the proxy, runs the served script in a live sandbox, performs every request through the
+  proxy, and returns the earned cookies (`_px3`, `_pxvid`, `_pxde`, ...), the user agent and storage. New calls:
+  Go `SolveSensor`/`SolveCaptcha`, `SubmitSensor`/`SubmitCaptcha`, `Job`, `Wait`; TypeScript
+  `solveSensor`/`solveCaptcha`/`submit*`/`job`/`wait`; Python `solve_sensor`/`solve_captcha`/`submit_*`/`job`/`wait`; Rust
+  `solve_sensor`/`solve_captcha`/`submit_*`/`job`/`wait`. Chrome 156 to 158 on macOS; `session` keeps one device.
+  `422 script_required`, rounds `RoundInput`/`RoundResult`, TypeScript `PerimeterXRoundInput`, Python `Answer`/`Request`/`RoundResult`
+  and Rust `RoundInput`/`Answer`/`RoundResult` are removed.
+
 ## 0.17.0 — 2026-12-28
 
 ### Added

@@ -19,7 +19,7 @@ Async on tokio, TLS by rustls. Rust 1.88 or later.
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched; SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `threatmetrix` | ThreatMetrix sessions, as jobs through your proxy, or in rounds your client sends itself. |
-| `perimeterx` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
+| `perimeterx` | PerimeterX sensor and captcha solves, as jobs through your proxy. |
 | `account` | The balance of your key's account. |
 
 Each module has a `Client`: `Client::new(&key)`, or `Client::builder(&key)` with `.org_key(..)`, `.endpoint(..)` (the API root, default `https://antibot.johnavenue.com`), `.timeout(..)` (one HTTP call) and `.http_client(reqwest::Client)`, then `.build()?`. A client is cheap to clone and `Send + Sync`. Inputs are structs: set what you need and end with `..Default::default()`.
@@ -409,51 +409,22 @@ The price of a job is charged when it is sent and returned if it fails. `err.is_
 
 ## PerimeterX
 
-PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `captcha` answers a block's captcha. Each call answers with the `requests` to send next: send them in order, put the response bodies of those with `await_body` in the next call's `answers` together with the last `context`, and call again until `done`.
+PerimeterX (HUMAN) is solved as a job through your own proxy: `solve_sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `solve_captcha` answers a block's press-and-hold. The API loads the page and script through your proxy, runs the served script in a live sandbox and answers with the cookies and the user agent the solve earned. `submit_sensor`, `submit_captcha`, `job` and `wait` do the same in steps.
 
 ```rust
-use john_antibot::perimeterx::{self, Answer};
+use john_antibot::perimeterx;
 
 let px = perimeterx::Client::new(&key);
-let mut input = perimeterx::RoundInput {
-    script,                                                         // init.js, as the site served it
+let res = px.solve_sensor(perimeterx::Input {
     page_url: "https://www.example.com/".into(),
-    script_url: "https://www.example.com/px/APPID/init.js".into(), // where the script was fetched from
-    ip: "203.0.113.9".into(),                                       // the address your client sends from
-    accept_language: "en-US,en;q=0.9".into(),
-    session: Some("my-session".into()),                             // keeps one device
+    proxy: "http://user:pass@host:port".into(),
+    session: Some("my-session".into()),
     ..Default::default()
-};
-loop {
-    let round = px.sensor(input.clone()).await?;
-    input.context = Some(round.context.clone());
-    input.answers.clear();
-    for req in &round.requests {
-        let (status, body) = send(req).await; // your client: method, url, headers, body, content_type, as round.user_agent
-        if req.await_body {
-            input.answers.push(Answer { n: Some(req.n), status: Some(status), body, ..Default::default() });
-        }
-    }
-    if round.done {
-        break;
-    }
-}
-// round.cookies: what the script set (such as _px3); put them in your jar
+}).await?;
+// res.cookies (such as _px3), res.user_agent (send every request with it), res.storage, res.session_storage
 ```
 
-`captcha` is the same for a block: `page_url` is the blocked page, `script_url` the block's own captcha script URL with its query, and `script` that script's body. An answer names a request by `n`, or a script the page loads by `url`.
-
-| Result | Use |
-|---|---|
-| `round.requests` | What to send, in order, each `at_ms` milliseconds from the round's start. Those with `await_body`: send their response back in the next round's `answers`. |
-| `round.context` | The chain's state: send it in the next round. Keep `script` set on every round: it is sent only when the API asks for it. |
-| `round.done` | The chain is complete. |
-| `round.cookies` | What the script set that it can read, by name. |
-| `round.storage` | Pass it as `local_storage` in this device's next chain. |
-| `round.user_agent`, `round.headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
-| `round.session` | Pass it back to keep one device across calls. |
-
-Optional: `user_agent`, `app_id`, `uuid`, `vid` (read from `script_url` when absent), `page_html`, `session`, `dwell_ms`, `cookies`, `local_storage`. `err.is_script_required()` means the API does not hold the script a round named; keep `script` set and the client sends it. Free.
+`solve_captcha` takes the same fields; `script_url` is the block's captcha script URL with its query when you know it, and `page_url` the blocked page (or its 412 JSON). Optional: `script_url`, `user_agent` (Chrome 156 to 158 on macOS; absent: use `solution.user_agent`), `accept_language`, `session`, `dwell_ms`, `cookies`, `local_storage`, `session_storage`, `timeout`. A failed or declined job is `Error::Job` (`err.is_declined()`); the price is returned on failure.
 
 ## Account
 

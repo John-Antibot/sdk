@@ -1,145 +1,101 @@
-// PerimeterX (HUMAN). `sensor` and `captcha` are for a client that sends the requests itself: each call is one round and answers
-// with the requests to send next.
-import { Transport, isScriptRequired, type CallOptions, type ClientOptions } from './http.ts'
+// PerimeterX (HUMAN). `sensor` earns a session's cookies and `captcha` answers a block's press-and-hold, each as a job through
+// your own proxy: the worker loads the page and the site's PX script through the proxy, runs the served script in a live sandbox
+// and answers with the cookies and the user agent the solve earned.
+import { JobClient, type CallOptions, type ClientOptions, type Job } from './http.ts'
 
-/**
- * One round, whichever the task. The first sends `script` (or `scriptHash`); each later one the last result's `context` and, in
- * `answers`, the bodies of the requests marked `await`. Keep `script` set: it is sent only when the API asks.
- */
-export interface PerimeterXRoundInput extends CallOptions {
-  /** The PerimeterX script, as the site served it. */
-  script?: string
-  /** The SHA-256 of `script` in lowercase hex, for a script the API already holds. */
-  scriptHash?: string
-  /** The last result's `context`; omitted: starts a chain. */
-  context?: string
-  /** The page the script runs on. The site must be approved for your key. */
+/** A sensor or captcha job: the page and the proxy (the same fields for either task). */
+export interface PerimeterXSensorInput extends CallOptions {
+  /** The page the sensor runs on (or the blocked page for a captcha). The site must be approved for your key. */
   pageUrl: string
-  /** That page's HTML. */
-  pageHtml?: string
-  /** The URL `script` was fetched from. */
-  scriptUrl: string
-  /** Read from `scriptUrl` when omitted: the app id from its path, the block's uuid and vid from its query. */
-  appId?: string
-  uuid?: string
-  vid?: string
-  /** Chrome 156 to 158 on macOS; omitted: the API picks one, and the result's `userAgent` says which. Send every request with it. */
+  /** Any form a provider prints: `http://user:pass@host:port`, `socks5://…`, `host:port`, `host:port:user:pass`, `user:pass@host:port`. A sticky session or a static proxy. */
+  proxy: string
+  /** The sensor script's URL (init.js or main.min.js), or the block's captcha script URL with its query; omitted, the API reads it off the page. */
+  scriptUrl?: string
+  /** Your client's user agent, the exact one of a Chrome 156, 157 or 158 on macOS; omit it to get ours in the result. */
   userAgent?: string
-  /** The address your client sends the requests from. */
-  ip: string
-  acceptLanguage: string
-  /** Keeps the same device across rounds and calls. */
+  /** The Accept-Language the solve sends (default `en-US,en;q=0.9`). */
+  acceptLanguage?: string
+  /** The same session is the same device. */
   session?: string
   /** How long the script runs on the page, 1,000 to 90,000 (the API chooses when omitted). */
   dwellMs?: number
-  answers?: PerimeterXAnswer[]
-  /** Those a script can read, by name: the first round only, the context carries them after. */
+  /** Seed the request's jar for the page host (bare name/value pairs). */
   cookies?: Record<string, string>
-  /** The `storage` of this device's last result: the first round only, the context carries it after. */
+  /** Seed the page's storage (for example the storage of this device's last result). */
   localStorage?: Record<string, string>
+  sessionStorage?: Record<string, string>
+  /** The job's time in milliseconds (the API's default is 120,000, the most 300,000). */
+  timeoutMs?: number
 }
 
-/** A round of the regular session: the site's sensor script (`init.js`, or `main.min.js` from the PerimeterX cloud). */
-export interface PerimeterXSensorInput extends PerimeterXRoundInput {
-  /** The URL the sensor script was fetched from. */
-  scriptUrl: string
-}
+/** A captcha job: the page the block is on (or the block's 412 JSON), the proxy and the block's script URL if you know it. */
+export type PerimeterXCaptchaInput = PerimeterXSensorInput
 
-/** A round of a block's captcha: the captcha script of the block page. */
-export interface PerimeterXCaptchaInput extends PerimeterXRoundInput {
-  /** The block's own script URL, with its query. `uuid` is read from it (or sent as `uuid`). */
-  scriptUrl: string
-  /** The blocked page. */
-  pageUrl: string
-}
-
-/** The response to a request marked `await`, or the body of a script the page loads. */
-export interface PerimeterXAnswer {
-  /** The request's `n`. Omitted for the body of a script, which `url` names. */
-  n?: number
-  /** The script's URL, when it is not a request of a round. */
-  url?: string
-  status?: number
-  /** An empty body with no `status` says the fetch failed: the round asks for the request again. */
-  body: string
-  contentType?: string
-}
-
-/** One request for your client to send. */
-export interface PerimeterXRequest {
-  id: string
-  /** The request's number: `n` of its answer. */
-  n: number
-  role: string
-  kind: 'script' | 'iframe' | 'img' | 'xhr' | 'fetch' | 'beacon' | 'webrtc'
-  method: string
-  url: string
-  body?: string
-  contentType?: string
-  headers?: Record<string, string>
-  /** When to send it, in milliseconds from the round's start. */
-  atMs: number
-  /** Send its response body in the next round. */
-  await?: boolean
-}
-
-/** Send `requests` in order, then, unless `done`, call again. */
-export interface PerimeterXRoundResult {
-  requests: PerimeterXRequest[]
-  done: boolean
-  suspended?: boolean
-  /** The chain's state: send it in the next round. */
-  context: string
-  /** What the page's script set that it can read, such as `_px3`: put them in your jar. */
-  cookies?: Record<string, string>
-  /** What the script wrote to localStorage: send it as `localStorage` in this device's next chain. */
-  storage?: Record<string, string>
-  /** The client hints of the device. */
-  headers: Record<string, string>
-  session: string
+/** What a finished PerimeterX job holds. */
+export interface PerimeterXResult {
+  task?: string
+  /** The cookies a browser on the page would send now, by name: `_px3`, `_pxvid`, `_pxde` and the ones the solve left. */
+  cookies: Record<string, string>
+  /** The browser the cookies are for: send it in each request to the site, from the same proxy. */
   userAgent: string
-  appId: string
+  /** The device the solve ran as: send it as `session` in the next job for the same site session. */
+  session?: string
+  /** The browser's client hints for `userAgent`. */
+  headers?: Record<string, string>
+  /** What the script wrote to localStorage / sessionStorage: send them in this device's next job. */
+  storage?: Record<string, string>
+  sessionStorage?: Record<string, string>
+  appId?: string
+  exitIp?: string
+  requests?: number
+  ms?: number
 }
 
-export class PerimeterX {
-  readonly #http: Transport
+type Wire = PerimeterXResult & { cookies?: Record<string, string> }
 
+export type PerimeterXJob = Job<Wire>
+
+/** PerimeterX sensor and captcha solves, as jobs run through your proxy. */
+export class PerimeterX extends JobClient<Wire, PerimeterXResult> {
   constructor(options: ClientOptions = {}) {
-    this.#http = new Transport('perimeterx', options, 60_000)
+    super('perimeterx', options)
   }
 
-  /** The API base URL. */
-  get endpoint(): string {
-    return this.#http.endpoint
+  /** Earns a session's PerimeterX cookies at `pageUrl` and waits for them. */
+  async solveSensor(input: PerimeterXSensorInput): Promise<PerimeterXResult> {
+    return this.wait(await this.submitSensor(input), { signal: input?.signal })
   }
 
-  /** One round of the regular session: the requests to send next. A 422 `script_required` is answered once by sending `script`. */
-  sensor(input: PerimeterXSensorInput): Promise<PerimeterXRoundResult> {
-    return this.#round('sensor', input)
+  /** Answers a block's captcha at `pageUrl` and waits for the result. */
+  async solveCaptcha(input: PerimeterXCaptchaInput): Promise<PerimeterXResult> {
+    return this.wait(await this.submitCaptcha(input), { signal: input?.signal })
   }
 
-  /** One round of a block's captcha: the requests to send next. A 422 `script_required` is answered once by sending `script`. */
-  captcha(input: PerimeterXCaptchaInput): Promise<PerimeterXRoundResult> {
-    return this.#round('captcha', input)
+  /** Sends a sensor job and returns it queued. The price is charged now and returned if the job fails or is declined. */
+  submitSensor(input: PerimeterXSensorInput): Promise<PerimeterXJob> {
+    return this.#submit('sensor', 'a sensor solve', input)
   }
 
-  async #round(task: 'sensor' | 'captcha', input: PerimeterXRoundInput): Promise<PerimeterXRoundResult> {
-    const { signal, script, scriptHash, context, ...rest } = input ?? ({} as never)
-    if (!script && !scriptHash && !context) throw new Error('perimeterx: a round needs script, scriptHash or context')
-    if (!rest.pageUrl || !rest.scriptUrl || !rest.ip || !rest.acceptLanguage) {
-      throw new Error('perimeterx: a round needs pageUrl, scriptUrl, ip and acceptLanguage')
+  /** Sends a captcha job and returns it queued. */
+  submitCaptcha(input: PerimeterXCaptchaInput): Promise<PerimeterXJob> {
+    return this.#submit('captcha', 'a captcha solve', input)
+  }
+
+  #submit(task: 'sensor' | 'captcha', what: string, input: PerimeterXSensorInput): Promise<PerimeterXJob> {
+    const {
+      pageUrl, proxy, scriptUrl, userAgent, acceptLanguage, session, dwellMs, cookies, localStorage, sessionStorage, timeoutMs, signal,
+    } = input ?? ({} as never)
+    if (!pageUrl || !proxy) throw new Error(`perimeterx: ${what} needs pageUrl and a proxy`)
+    const body: Record<string, unknown> = {
+      pageUrl, proxy, scriptUrl, userAgent, acceptLanguage, session, dwellMs, timeoutMs,
     }
-    // the script is named by the context when there is one, else by its hash, else by its body
-    const named = context ? { context } : scriptHash ? { scriptHash } : { script }
-    const send = (body: object) => this.#http.call<PerimeterXRoundResult>('POST', `/v1/perimeterx/${task}`, body, signal)
-    let out: PerimeterXRoundResult
-    try {
-      out = await send({ ...rest, ...named })
-    } catch (err) {
-      if (!script || 'script' in named || !isScriptRequired(err)) throw err
-      out = await send({ ...rest, ...(context ? { context } : {}), script })
-    }
-    if (!out.context) throw new Error('perimeterx: the API answered without a context')
-    return out
+    if (cookies && Object.keys(cookies).length) body.cookies = cookies
+    if (localStorage && Object.keys(localStorage).length) body.localStorage = localStorage
+    if (sessionStorage && Object.keys(sessionStorage).length) body.sessionStorage = sessionStorage
+    return this.submit(task, body, signal)
+  }
+
+  protected result(raw: Wire): PerimeterXResult {
+    return { ...raw, cookies: raw.cookies ?? {} }
   }
 }

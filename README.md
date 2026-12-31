@@ -22,7 +22,7 @@ Moved from `github.com/John-Avenue/john-antibot-sdk` in v0.6.0: change the impor
 | `akamai` | Akamai sensor, SBSD, telemetry and pixel payloads from the scripts your client fetched, and SEC-CPT computed locally. |
 | `amazon` | Amazon's sign-in: the answers to its browser checks (RXC, AWS WAF) and `metadata1`. |
 | `threatmetrix` | ThreatMetrix sessions, as jobs on our side through your proxy, or in rounds your client sends itself. |
-| `perimeterx` | PerimeterX sensor and captcha requests, in rounds your client sends itself. |
+| `perimeterx` | PerimeterX sensor and captcha solves, as jobs through your proxy. |
 | `account` | The balance of your key's account. |
 | `flow` | Complete DataDome flows over your own HTTP transport. |
 | `examples` | Runnable programs for each of the above. |
@@ -370,7 +370,6 @@ The price of a job is charged when it is sent and returned if it fails.
 | Check | Meaning |
 |---|---|
 | `IsDeclined` | No ThreatMetrix was found on the page. Not charged. Pass `OrgID`, `SessionID` and `Host` if the page loads it another way. |
-| `IsScriptRequired` | The API does not hold the script a round named; keep `Script` set and the client sends it. Free. |
 | `IsInsufficientBalance` | The balance is below the price. |
 | `IsSiteNotApproved` | The site is not approved for your key. |
 | `IsRateLimited` | `429`: wait, then try again. |
@@ -379,61 +378,31 @@ The price of a job is charged when it is sent and returned if it fails.
 
 ## PerimeterX
 
-PerimeterX (HUMAN) works in rounds, and your client does every request: through its own proxy, from its own address, with its own cookie jar. `Sensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `Captcha` answers a block's captcha. Each call answers with the `Requests` to send next: send them in order, put the response bodies of those marked `Await` in the next call's `Answers` together with the last `Context`, and call again until `Done`.
+PerimeterX (HUMAN) is solved as a job through your own proxy: `SolveSensor` earns a session's cookies from the site's PerimeterX script (`init.js`); `SolveCaptcha` answers a block's press-and-hold. The API loads the page and script through your proxy, runs the served script in a live sandbox and answers with the cookies and the user agent the solve earned. `SubmitSensor`, `SubmitCaptcha`, `Job` and `Wait` are the same in steps.
 
 ```go
 px, _ := perimeterx.New(perimeterx.Config{APIKey: os.Getenv("JOHNANTIBOT_API_KEY")})
-in := &perimeterx.RoundInput{
-    Script:         script,                                     // init.js, as the site served it
+res, err := px.SolveSensor(ctx, &perimeterx.SensorInput{
     PageURL:        "https://www.example.com/",
-    ScriptURL:      "https://www.example.com/px/APPID/init.js", // where Script was fetched from
-    IP:             "203.0.113.9",                              // the address your client sends from
+    Proxy:          "http://user:pass@host:port",
+    Session:        "my-session", // keeps one device; same session
     AcceptLanguage: "en-US,en;q=0.9",
-    Session:        "my-session",                               // keeps one device
-}
-for {
-    round, err := px.Sensor(ctx, in)
-    if err != nil {
-        return err
-    }
-    in.Context, in.Answers = round.Context, nil
-    for _, req := range round.Requests {
-        status, body := send(req) // your client: Method, URL, Headers, Body, ContentType, as round.UserAgent
-        if req.Await {
-            in.Answers = append(in.Answers, perimeterx.Answer{N: &req.N, Status: status, Body: body})
-        }
-    }
-    if round.Done {
-        break
-    }
-}
-// round.Cookies: what the script set (such as _px3); put them in your jar
+})
+// res.Cookies (such as _px3), res.UserAgent (send every request with it), res.Storage, res.SessionStorage
 ```
 
-`Captcha` is the same for a block: `PageURL` is the blocked page, `ScriptURL` the block's own captcha script URL with its query, and `Script` that script's body. An answer names a request by `N`, or a script the page loads by `URL`.
+`CaptchaInput` is the same for a block: `PageURL` is the blocked page (or its 412 JSON), and `ScriptURL` the block's own captcha script URL with its query when you know it. Optional: `ScriptURL`, `UserAgent` (Chrome 156 to 158 on macOS; leave it out to get one in `Result.UserAgent`), `AcceptLanguage`, `Session`, `DwellMs`, `Cookies`, `LocalStorage`, `SessionStorage`, `Timeout`.
 
 | Result | Use |
 |---|---|
-| `Requests` | What to send, in order, each `AtMs` milliseconds from the round's start. Those marked `Await`: send their response back in the next round's `Answers`. |
-| `Context` | The chain's state: send it in the next round. Keep `Script` set on every round: it is sent only when the API asks for it. |
-| `Done` | The chain is complete. |
-| `Cookies` | What the script set that it can read, by name. |
-| `Storage` | Pass it as `LocalStorage` in this device's next chain. |
-| `UserAgent`, `Headers` | The browser the rounds are made as (Chrome 156 to 158 on macOS) and its client hints: send every request with them. |
-| `Session` | Pass it back to keep one device across calls. |
+| `Cookies` | The cookies a browser on the page would send now, by name: `_px3`, `_pxvid`, `_pxde`, ... Spend them from the same proxy exit. |
+| `UserAgent` | The browser the cookies are for: send every request with it. |
+| `Headers` | Its client hints. |
+| `Storage`, `SessionStorage` | Pass them back in this device's next job. |
+| `Session` | Pass it back to keep one device across jobs. |
+| `AppID`, `ExitIP`, `Requests`, `Ms` | The app id, the exit address the site saw, and what the solve did. |
 
-Optional: `UserAgent`, `AppID`, `UUID`, `VID` (read from `ScriptURL` when empty), `PageHTML`, `Session`, `DwellMs`, `Cookies`, `LocalStorage`.
-
-### Errors
-
-| Check | Meaning |
-|---|---|
-| `IsScriptRequired` | The API does not hold the script a round named; keep `Script` set and the client sends it. Free. |
-| `IsInsufficientBalance` | The balance is below the price. |
-| `IsSiteNotApproved` | The site is not approved for your key. |
-| `IsRateLimited` | `429`: wait, then try again. |
-| `IsBadRequest` | The input was refused: a field, the script. |
-| `IsNotAvailable` | PerimeterX is not available on the API you call. |
+If the job fails or is declined, `Wait` returns a `*JobError` (`IsDeclined`). The price is charged at submission and refunded on failure.
 
 ## Account
 

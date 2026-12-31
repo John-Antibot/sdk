@@ -1,6 +1,6 @@
 {
   "name": "@john-antibot/sdk",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "description": "John Antibot client for the DataDome, Cloudflare, reCAPTCHA, Kasada, Akamai, Amazon, ThreatMetrix and PerimeterX APIs.",
   "license": "MIT",
